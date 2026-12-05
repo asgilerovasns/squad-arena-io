@@ -1,0 +1,12 @@
+{
+  "name": "squad-arena-io",
+  "version": "1.0.0",
+  "description": "Agar.io tarzı 2.5D Ordu & Squad Multiplayer Web Oyunu",
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

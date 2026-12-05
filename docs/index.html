@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#3d2210" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>SQUAD.IO — Ordu Arenası</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-top-left">
+      <div class="hud-row">
+        <div class="stat-pill gold-pill" title="Altın">
+          <span class="pill-icon" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" style="display:block">
+              <circle cx="12" cy="12" r="10" fill="#f59e0b" stroke="#78350f" stroke-width="2"/>
+              <circle cx="11" cy="11" r="6.2" fill="#fde047"/>
+              <circle cx="11" cy="11" r="3" fill="#f59e0b"/>
+            </svg>
+          </span>
+          <span id="hudGold">0</span>
+        </div>
+        <div class="stat-pill gp-pill" title="Güçlendirme Puanı (GP)">
+          <span class="pill-icon">💎</span>
+          <span id="hudGP">0</span>
+        </div>
+        <div class="stat-pill army-pill" title="Ordu Boyutu (Maks 60)">
+          <span class="pill-icon">⚔️</span>
+          <span id="hudArmy">1 / 60</span>
+        </div>
+        <div class="stat-pill kill-pill" title="Zaferler">
+          <span class="pill-icon">💀</span>
+          <span id="hudKills">0</span>
+        </div>
+      </div>
+      <div class="hud-row">
+        <button id="upgradeToggleBtn" class="icon-btn upgrade-hud-btn" title="Güçlendirmeler (U)">
+          ⬆️ Yükselt <span id="upgradeDot" class="notify-dot hidden"></span>
+        </button>
+        <button id="muteBtn" class="icon-btn" title="Sesi Aç/Kapat">🔊</button>
+        <button id="adminToggleBtn" class="icon-btn admin-hud-btn" title="Admin Paneli (F2)">🛡️</button>
+        <button id="mobileToggleBtn" class="icon-btn" title="Mobil Joystick Aç/Kapat">📱</button>
+        <div id="hudModeBadge" class="mode-pill">Arena</div>
+      </div>
+    </div>
+
+    <div class="hud-top-center">
+      <div class="timer-row">
+        <div id="matchTimerPill" class="timer-pill">
+          <span class="timer-icon">⏱</span>
+          <span id="matchTimerText">10:00</span>
+          <span id="matchNumberTag" class="match-num">Maç #1</span>
+        </div>
+        <div id="modeStatusPill" class="mode-status-pill hidden"></div>
+      </div>
+      <div id="killFeed" class="kill-feed"></div>
+    </div>
+
+    <div id="leaderboardPanel" class="leaderboard-panel">
+      <div class="lb-title" id="lbHeaderToggle">👑 LİDERLİK TABLOSU</div>
+      <ol id="leaderboardList" class="lb-list"></ol>
+    </div>
+
+    <!-- Bottom Action Bar (Recruit, Towers, Upgrade, Auto, Dash) -->
+    <div class="hud-bottom-center">
+      <button class="recruit-btn" data-unit="archer" id="btnArcher">
+        <span class="hotkey">1</span>
+        <span class="u-name">🏹 Okçu</span>
+        <span class="u-cost">20g</span>
+      </button>
+      <button class="recruit-btn" data-unit="knight" id="btnKnight">
+        <span class="hotkey">2</span>
+        <span class="u-name">🛡️ Şövalye</span>
+        <span class="u-cost">35g</span>
+      </button>
+      <button class="recruit-btn" data-unit="mage" id="btnMage">
+        <span class="hotkey">3</span>
+        <span class="u-name">🔮 Büyücü</span>
+        <span class="u-cost">55g</span>
+      </button>
+      <button class="recruit-btn tower-btn" data-tower="arrow" id="btnArrowTower" title="Okçu Kulesi Dik (4)">
+        <span class="hotkey">4</span>
+        <span class="u-name">🏰 Ok Kulesi</span>
+        <span class="u-cost" id="costArrowTower">80g</span>
+      </button>
+      <button class="recruit-btn tower-btn" data-tower="cannon" id="btnCannonTower" title="Top Kulesi Dik (5)">
+        <span class="hotkey">5</span>
+        <span class="u-name">🔥 Top Kulesi</span>
+        <span class="u-cost" id="costCannonTower">130g</span>
+      </button>
+      <button class="recruit-btn auto-btn active" id="btnAutoRecruit" title="Otomatik Birlik Alımı (Q)">
+        <span class="hotkey">Q</span>
+        <span class="u-name">Oto-Alım</span>
+        <span class="u-cost" id="autoStatus">AÇIK</span>
+      </button>
+      <div class="dash-pill" id="dashPill">
+        <div class="dash-fill" id="dashFill"></div>
+        <span class="dash-label">SPACE • DASH</span>
+      </div>
+    </div>
+
+    <div class="minimap-wrap">
+      <canvas id="minimapCanvas" width="144" height="144"></canvas>
+    </div>
+
+    <!-- Mobile Touch Controls (Auto on Mobile / Toggleable via 📱) -->
+    <div id="mobileControls" class="mobile-controls hidden">
+      <div id="joystickZone" class="joystick-zone">
+        <div id="joystickBase" class="joystick-base">
+          <div id="joystickKnob" class="joystick-knob"></div>
+        </div>
+      </div>
+      <div class="mobile-right-actions">
+        <div class="mob-sub-row">
+          <button id="mobArrowTowerBtn" class="mob-circle-btn" type="button" title="Okçu Kulesi (80g)">🏰<span>80g</span></button>
+          <button id="mobCannonTowerBtn" class="mob-circle-btn" type="button" title="Top Kulesi (130g)">🔥<span>130g</span></button>
+          <button id="mobUpgradeBtn" class="mob-circle-btn upg" type="button" title="Yükselt">⬆️<span>Yükselt</span></button>
+        </div>
+        <button id="mobDashBtn" class="mob-dash-btn" type="button">⚡ DASH</button>
+      </div>
+    </div>
+
+    <!-- Collapsible Upgrade Panel (U) -->
+    <aside id="upgradePanel" class="side-panel upgrade-panel hidden">
+      <div class="panel-header upg-header">
+        <span>⬆️ GÜÇLENDİRME & YÜKSELTME (Lv 1→5)</span>
+        <button id="upgradeCloseBtn" class="panel-close-btn" title="Kapat (U)">✕</button>
+      </div>
+      <div class="upgrade-wallet">
+        <span>Altın: <b id="upgGoldText">0</b>g</span>
+        <span>Güç Puanı: <b id="upgGPText">0</b> GP</span>
+        <span>Kule: <b id="upgTowerCount">0/3</b></span>
+      </div>
+      <div id="upgradeList" class="upgrade-list"></div>
+    </aside>
+
+    <!-- Collapsible Admin Control Panel (F2) -->
+    <aside id="adminPanel" class="side-panel admin-panel hidden">
+      <div class="panel-header admin-header">
+        <span>🛡️ ADMIN PANELİ</span>
+        <button id="adminCloseBtn" class="panel-close-btn" title="Kapat (F2)">✕</button>
+      </div>
+      <div class="admin-body">
+        <div class="admin-section">
+          <div class="admin-sec-title">Mod Değiştir</div>
+          <div class="admin-mode-grid">
+            <button class="adm-btn" data-adm="modeArena">⚔️ Arena</button>
+            <button class="adm-btn warn" data-adm="modeRoyale">🔥 Royale</button>
+            <button class="adm-btn gold" data-adm="modeTD">🏰 10K TD</button>
+          </div>
+        </div>
+
+        <div class="admin-section">
+          <div class="admin-sec-title">Güç, Gold & Puan</div>
+          <div class="admin-btn-grid">
+            <button class="adm-btn gold" data-adm="giveGold">+500 Altın</button>
+            <button class="adm-btn gold" data-adm="giveGP">+500 GP</button>
+            <button class="adm-btn gold" data-adm="maxUpgrades">⭐ Max Lv5</button>
+            <button class="adm-btn" data-adm="healFull">Full Can</button>
+            <button class="adm-btn" data-adm="spawnArchers">+5 Okçu</button>
+            <button class="adm-btn" data-adm="spawnKnights">+3 Şövalye</button>
+            <button class="adm-btn" data-adm="spawnMages">+3 Büyücü</button>
+            <button class="adm-btn gold" data-adm="fillArmy">Full Ordu (60)</button>
+            <button class="adm-btn toggle" id="admGodBtn" data-adm="toggleGod">Ölümsüz: OFF</button>
+            <button class="adm-btn toggle" id="admBoostBtn" data-adm="toggleBoost">2x Güç: OFF</button>
+          </div>
+        </div>
+
+        <div class="admin-section">
+          <div class="admin-sec-title">Maç, Süre & Etkinlik</div>
+          <div class="admin-btn-grid">
+            <button class="adm-btn" data-adm="addTime">+2 Dk Ekle</button>
+            <button class="adm-btn" data-adm="set10Min">10:00 Yap</button>
+            <button class="adm-btn warn" data-adm="set15Sec">Son 15sn</button>
+            <button class="adm-btn danger" data-adm="resetMatch">Maçı Sıfırla</button>
+            <button class="adm-btn gold" data-adm="spawnBoss">👑 Boss Çağır</button>
+            <button class="adm-btn" data-adm="nextWave">🌊 Sonraki Dalga</button>
+            <button class="adm-btn warn" data-adm="shrinkStorm">🔥 Çemberi Daralt</button>
+            <button class="adm-btn" data-adm="spawnBots">+3 Bot Ekle</button>
+            <button class="adm-btn danger" data-adm="clearBots">Bot Temizle</button>
+          </div>
+          <div class="admin-broadcast-row">
+            <input id="adminBroadcastInput" type="text" maxlength="70" placeholder="Arenaya duyuru yaz..." />
+            <button id="adminBroadcastBtn" class="adm-btn gold">Gönder</button>
+          </div>
+        </div>
+
+        <div class="admin-section">
+          <div class="admin-sec-title">Arenadaki Ordular</div>
+          <div id="adminPlayerList" class="admin-player-list"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Agar.io Style Lobby Overlay -->
+  <div id="lobbyOverlay" class="overlay">
+    <div class="lobby-card">
+      <div class="logo-wrap">
+        <div class="logo-row">
+          <div class="logo-badge">⚔️</div>
+          <div style="text-align:left">
+            <h1 class="game-title">SQUAD<span>.IO</span></h1>
+            <p class="game-subtitle">Ordu Kur • Yükselt • Kule Dik • Fethet</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="career-strip">
+        <span>🏆 En İyi: <b id="careerBestScore">0</b></span>
+        <span class="inline-coin-stat">
+          <svg width="14" height="14" viewBox="0 0 24 24" style="display:inline-block;vertical-align:-2px">
+            <circle cx="12" cy="12" r="10" fill="#f59e0b" stroke="#78350f" stroke-width="2"/>
+            <circle cx="11" cy="11" r="6.2" fill="#fde047"/>
+          </svg>
+          Toplam Altın: <b id="careerTotalGold">0</b>
+        </span>
+        <span>💀 Zafer: <b id="careerTotalKills">0</b></span>
+      </div>
+
+      <div id="connectionStatus" class="conn-badge">Sunucu kontrol ediliyor...</div>
+
+      <div class="form-group">
+        <label>Oyun Modu Seç</label>
+        <div id="modePicker" class="mode-picker"></div>
+        <div id="modeDescText" class="selector-desc"></div>
+      </div>
+
+      <div class="form-group">
+        <label>Kahraman Sınıfı</label>
+        <div id="heroPicker" class="hero-picker"></div>
+      </div>
+
+      <div class="form-row-two">
+        <div class="form-group" style="margin-bottom:0">
+          <label for="nicknameInput">Takma Adın</label>
+          <input id="nicknameInput" type="text" maxlength="16" placeholder="Kahraman adı..." autocomplete="off" />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label>Ordu Rengi</label>
+          <div id="colorPicker" class="color-picker"></div>
+        </div>
+      </div>
+
+      <button id="playBtn" class="play-btn">OYNA</button>
+
+      <div class="controls-strip">
+        <span><b>Fare/WASD/Joystick</b> Hareket</span>
+        <span><b>4-5</b> Kule Kur</span>
+        <span><b>U</b> Yükselt</span>
+      </div>
+      <div class="lobby-footer-row">
+        <span class="match-info-tag">⏱ Maçlar 10 dakika • Mobil & Web uyumlu</span>
+        <button id="lobbyAdminBtn" class="lobby-admin-btn" type="button">🛡️ Admin Girişi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Auth Modal -->
+  <div id="adminAuthOverlay" class="overlay hidden">
+    <div class="lobby-card admin-auth-card">
+      <div class="logo-badge">🛡️</div>
+      <h2 class="auth-title">ADMİN GİRİŞİ</h2>
+      <p class="game-subtitle">Admin şifresini gir (varsayılan: <b>admin123</b>)</p>
+      <div class="form-group" style="margin-top:14px">
+        <input id="adminKeyInput" type="password" placeholder="Admin şifresi..." autocomplete="off" />
+      </div>
+      <div id="adminAuthError" class="auth-error hidden">Şifre hatalı!</div>
+      <div class="auth-actions">
+        <button id="adminCancelBtn" class="sec-btn" type="button">Vazgeç</button>
+        <button id="adminSubmitBtn" class="play-btn" type="button" style="margin-top:0;font-size:16px;padding:11px">GİRİŞ YAP</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Overlay -->
+  <div id="deathOverlay" class="overlay hidden">
+    <div class="lobby-card death-card">
+      <div class="death-skull">💀</div>
+      <h2 class="death-title">ORDUN YENİLDİ!</h2>
+      <div class="stats-grid">
+        <div class="stat-box">
+          <div class="stat-label">Skor</div>
+          <div class="stat-val" id="statScore">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">En Büyük Ordu</div>
+          <div class="stat-val" id="statMaxArmy">1</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Oyuncu Zaferi</div>
+          <div class="stat-val" id="statKills">0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Hayatta Kalma</div>
+          <div class="stat-val" id="statTime">0sn</div>
+        </div>
+      </div>
+      <div class="auth-actions">
+        <button id="backLobbyBtn" class="sec-btn" type="button">Lobiye Dön</button>
+        <button id="respawnBtn" class="play-btn" type="button" style="margin-top:0;font-size:17px;padding:12px">TEKRAR OYNA</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Match Over Podium Overlay -->
+  <div id="matchOverOverlay" class="overlay hidden">
+    <div class="lobby-card match-over-card">
+      <div class="podium-crown" id="podiumCrownIcon">🏆</div>
+      <h2 class="podium-title" id="matchOverTitle">MAÇ #1 BİTTİ!</h2>
+      <div class="winner-banner" id="matchWinnerBanner">Şampiyon: —</div>
+      <ol id="podiumList" class="podium-list"></ol>
+      <div class="next-match-note">Yeni maç <b id="nextMatchCountdown">12</b> saniye içinde başlıyor...</div>
+      <button id="adminInstantNewMatchBtn" class="play-btn hidden" type="button" style="margin-top:12px;font-size:16px;padding:11px">🛡️ YENİ MAÇI HEMEN BAŞLAT</button>
+    </div>
+  </div>
+
+  <script type="module" src="./client.js"></script>
+</body>
+</html>
