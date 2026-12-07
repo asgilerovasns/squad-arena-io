@@ -25,7 +25,15 @@ $clientContent = $clientContent.Replace("from '/shared/constants.js'", "from './
 $clientContent = $clientContent.Replace("from '/shared/engine.js'", "from './shared/engine.js'")
 $clientContent = $clientContent.Replace("from '/renderer.js'", "from './renderer.js'")
 $clientContent = $clientContent.Replace("from '/audio.js'", "from './audio.js'")
+$clientContent = $clientContent.Replace("from '/account.js'", "from './account.js'")
 [System.IO.File]::WriteAllText($clientPath, $clientContent, [System.Text.UTF8Encoding]::new($false))
+
+$accountPath = Join-Path $DocsDir "account.js"
+if (Test-Path $accountPath) {
+  $accountContent = Get-Content -Raw -Encoding UTF8 $accountPath
+  $accountContent = $accountContent.Replace("from '/shared/constants.js'", "from './shared/constants.js'")
+  [System.IO.File]::WriteAllText($accountPath, $accountContent, [System.Text.UTF8Encoding]::new($false))
+}
 
 $rendererPath = Join-Path $DocsDir "renderer.js"
 $rendererContent = Get-Content -Raw -Encoding UTF8 $rendererPath

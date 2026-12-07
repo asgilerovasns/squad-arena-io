@@ -18,7 +18,9 @@ import {
   UPGRADE_DEFS,
   getUpgradeCost,
   SKELETON_STATS,
-  BOT_NAMES
+  BOT_NAMES,
+  COSMETIC_CATALOG,
+  sanitizeCosmetics
 } from './constants.js';
 
 function clamp(v, min, max) {
@@ -223,7 +225,7 @@ export class GameEngine {
     let best = { x: WORLD_SIZE / 2 + 220, y: WORLD_SIZE / 2 };
     let bestMinDist = -1;
 
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 48; attempt++) {
       let x, y;
       if (preferCenterRing) {
         const a = Math.random() * Math.PI * 2;
@@ -246,10 +248,11 @@ export class GameEngine {
       let minD = Infinity;
       for (const p of this.players.values()) {
         if (!p.alive) continue;
-        const d = Math.hypot(p.x - x, p.y - y);
+        const armyPenalty = Math.min(180, p.units.length * 6);
+        const d = Math.hypot(p.x - x, p.y - y) - armyPenalty;
         if (d < minD) minD = d;
       }
-      if (minD > (preferCenterRing ? 140 : 480)) return { x, y };
+      if (minD > (preferCenterRing ? 140 : 560)) return { x, y };
       if (minD > bestMinDist) {
         bestMinDist = minD;
         best = { x, y };
@@ -260,49 +263,63 @@ export class GameEngine {
 
   _resolveCircleCrates(entity, radius) {
     const pad = TILE_SIZE * 1.15;
-    entity.x = clamp(entity.x, pad + radius, WORLD_SIZE - pad - radius);
-    entity.y = clamp(entity.y, pad + radius, WORLD_SIZE - pad - radius);
 
-    // Collide with Central Castle in TD mode
-    if (this.castle) {
-      const dx = entity.x - this.castle.x;
-      const dy = entity.y - this.castle.y;
-      const minDist = this.castle.radius + radius;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < minDist * minDist && d2 > 0.001) {
-        const d = Math.sqrt(d2);
-        const push = minDist - d;
-        entity.x += (dx / d) * push;
-        entity.y += (dy / d) * push;
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+
+      const clampedX = clamp(entity.x, pad + radius, WORLD_SIZE - pad - radius);
+      const clampedY = clamp(entity.y, pad + radius, WORLD_SIZE - pad - radius);
+      if (clampedX !== entity.x || clampedY !== entity.y) {
+        entity.x = clampedX;
+        entity.y = clampedY;
+        moved = true;
       }
-    }
 
-    for (let i = 0; i < this.crates.length; i++) {
-      const c = this.crates[i];
-      const closestX = clamp(entity.x, c.x, c.x + c.w);
-      const closestY = clamp(entity.y, c.y, c.y + c.h);
-      const dx = entity.x - closestX;
-      const dy = entity.y - closestY;
-      const d2 = dx * dx + dy * dy;
-
-      if (d2 < radius * radius) {
-        if (d2 > 0.0001) {
+      // Collide with Central Castle in TD mode
+      if (this.castle) {
+        const dx = entity.x - this.castle.x;
+        const dy = entity.y - this.castle.y;
+        const minDist = this.castle.radius + radius;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < minDist * minDist && d2 > 0.001) {
           const d = Math.sqrt(d2);
-          const overlap = radius - d;
-          entity.x += (dx / d) * overlap;
-          entity.y += (dy / d) * overlap;
-        } else {
-          const left = entity.x - c.x;
-          const right = c.x + c.w - entity.x;
-          const top = entity.y - c.y;
-          const bottom = c.y + c.h - entity.y;
-          const minEdge = Math.min(left, right, top, bottom);
-          if (minEdge === left) entity.x = c.x - radius;
-          else if (minEdge === right) entity.x = c.x + c.w + radius;
-          else if (minEdge === top) entity.y = c.y - radius;
-          else entity.y = c.y + c.h + radius;
+          const push = minDist - d;
+          entity.x += (dx / d) * push;
+          entity.y += (dy / d) * push;
+          moved = true;
         }
       }
+
+      for (let i = 0; i < this.crates.length; i++) {
+        const c = this.crates[i];
+        const closestX = clamp(entity.x, c.x, c.x + c.w);
+        const closestY = clamp(entity.y, c.y, c.y + c.h);
+        const dx = entity.x - closestX;
+        const dy = entity.y - closestY;
+        const d2 = dx * dx + dy * dy;
+
+        if (d2 < radius * radius) {
+          moved = true;
+          if (d2 > 0.0001) {
+            const d = Math.sqrt(d2);
+            const overlap = radius - d + 0.1;
+            entity.x += (dx / d) * overlap;
+            entity.y += (dy / d) * overlap;
+          } else {
+            const left = entity.x - c.x;
+            const right = c.x + c.w - entity.x;
+            const top = entity.y - c.y;
+            const bottom = c.y + c.h - entity.y;
+            const minEdge = Math.min(left, right, top, bottom);
+            if (minEdge === left) entity.x = c.x - radius - 0.1;
+            else if (minEdge === right) entity.x = c.x + c.w + radius + 0.1;
+            else if (minEdge === top) entity.y = c.y - radius - 0.1;
+            else entity.y = c.y + c.h + radius + 0.1;
+          }
+        }
+      }
+
+      if (!moved) break;
     }
   }
 
@@ -389,7 +406,7 @@ export class GameEngine {
     };
   }
 
-  addPlayer({ id, name, colorId, heroClass = 'king', isBot = false, isAdmin = false }) {
+  addPlayer({ id, name, colorId, heroClass = 'king', isBot = false, isAdmin = false, cosmetics = null }) {
     // In TD mode, keep max 10 defenders by replacing a bot when a real human joins
     if (this.gameMode === 'td' && !isBot && this.players.size >= TD_MAX_TEAM) {
       for (const [pid, existing] of this.players) {
@@ -411,6 +428,7 @@ export class GameEngine {
       name: cleanName,
       colorId: palette.id,
       heroClass: validClass,
+      cosmetics: sanitizeCosmetics(cosmetics),
       isBot,
       isAdmin: !!isAdmin,
       godMode: false,
@@ -429,11 +447,15 @@ export class GameEngine {
       dashTimer: 0,
       dashCooldown: 0,
       boostTimer: 0,
+      spawnShield: isBot ? 1.5 : 4.5,
       gold: this.gameMode === 'td' ? 110 : isBot ? Math.floor(randRange(25, 80)) : 40,
       gp: this.gameMode === 'td' ? 40 : 25, // Güçlendirme Puanı (Upgrade Points)
       totalGold: 0,
       kills: 0,
       skeletonKills: 0,
+      bossKills: 0,
+      towersBuilt: 0,
+      highestUpgradeLv: 1,
       score: 0,
       maxArmy: 7,
       spawnTime: this.time,
@@ -496,7 +518,13 @@ export class GameEngine {
       ? pickRandom([TEAM_PALETTES[0], TEAM_PALETTES[2], TEAM_PALETTES[6], TEAM_PALETTES[4]])
       : TEAM_PALETTES[1 + Math.floor(Math.random() * (TEAM_PALETTES.length - 1))];
     const heroClass = pickRandom(['king', 'king', 'ranger', 'archmage']);
-    return this.addPlayer({ name, colorId: palette.id, heroClass, isBot: true });
+    const cosmetics = Math.random() < 0.32 ? {
+      outfit: pickRandom(COSMETIC_CATALOG.outfit).id,
+      hat: Math.random() < 0.55 ? pickRandom(COSMETIC_CATALOG.hat).id : 'none',
+      weapon: Math.random() < 0.45 ? pickRandom(COSMETIC_CATALOG.weapon).id : 'default',
+      aura: Math.random() < 0.25 ? pickRandom(COSMETIC_CATALOG.aura).id : 'none'
+    } : null;
+    return this.addPlayer({ name, colorId: palette.id, heroClass, isBot: true, cosmetics });
   }
 
   setPlayerInput(playerId, input) {
@@ -553,6 +581,7 @@ export class GameEngine {
     p.gold -= cost.gold;
     p.gp -= cost.gp;
     p.upgrades[upgradeId] = currentLv + 1;
+    p.highestUpgradeLv = Math.max(p.highestUpgradeLv || 1, p.upgrades[upgradeId]);
 
     this._applyUpgradesToPlayerEntities(p, upgradeId);
     this._recomputeScore(p);
@@ -650,6 +679,7 @@ export class GameEngine {
       recoil: 0
     };
     this.towers.set(tower.id, tower);
+    p.towersBuilt = (p.towersBuilt || 0) + 1;
     this._recomputeScore(p);
     this._emitEvent({ type: 'towerBuilt', playerId: p.id, towerType, x: tx, y: ty });
     return true;
@@ -722,10 +752,12 @@ export class GameEngine {
       for (let i = 0; i < count; i++) {
         const unitIdx = ordered[cursor++];
         const angle = angleOffset + (i / count) * Math.PI * 2;
-        slots[unitIdx] = {
+        const slot = {
           x: player.x + Math.cos(angle) * radius,
           y: player.y + Math.sin(angle) * radius
         };
+        this._resolveCircleCrates(slot, 16);
+        slots[unitIdx] = slot;
       }
       rIdx++;
     }
@@ -1030,7 +1062,7 @@ export class GameEngine {
       let preyDist = Infinity;
 
       for (const other of this.players.values()) {
-        if (this._areFriendly(bot, other) || !other.alive) continue;
+        if (this._areFriendly(bot, other) || !other.alive || other.spawnShield > 0) continue;
         const d = Math.hypot(other.x - bot.x, other.y - bot.y);
         if (d > 720) continue;
         const otherPower = this._getSquadPower(other);
@@ -1130,7 +1162,7 @@ export class GameEngine {
     // Check enemy players (skipped for friendly players in TD co-op!)
     if (this.gameMode !== 'td') {
       for (const other of this.players.values()) {
-        if (this._areFriendly(owner, other) || !other.alive) continue;
+        if (this._areFriendly(owner, other) || !other.alive || other.spawnShield > 0) continue;
         if (distSq(ux, uy, other.x, other.y) > (maxRange + 320) * (maxRange + 320)) continue;
 
         const hd2 = distSq(ux, uy, other.x, other.y);
@@ -1234,6 +1266,7 @@ export class GameEngine {
 
         if (attackerPlayer && attackerPlayer.alive) {
           attackerPlayer.skeletonKills++;
+          if (sk.isBoss) attackerPlayer.bossKills = (attackerPlayer.bossKills || 0) + 1;
           attackerPlayer.gold += Math.ceil(st.goldDrop * 0.45);
           attackerPlayer.totalGold += Math.ceil(st.goldDrop * 0.45);
           attackerPlayer.gp += Math.ceil(st.gpDrop * 0.55);
@@ -1249,7 +1282,7 @@ export class GameEngine {
     if (target.kind === 'unit') {
       const victimPlayer = target.player;
       const u = target.unit;
-      if (!victimPlayer.alive || victimPlayer.godMode) return;
+      if (!victimPlayer.alive || victimPlayer.godMode || victimPlayer.spawnShield > 0) return;
       const idx = victimPlayer.units.indexOf(u);
       if (idx === -1) return;
 
@@ -1272,7 +1305,7 @@ export class GameEngine {
 
     if (target.kind === 'hero') {
       const victim = target.player;
-      if (!victim.alive || victim.godMode) return;
+      if (!victim.alive || victim.godMode || victim.spawnShield > 0) return;
       victim.hp -= damage;
       victim.hitFlash = 0.16;
       victim.lastCombatTime = this.time;
@@ -1351,6 +1384,7 @@ export class GameEngine {
           name: p.name,
           colorId: p.colorId,
           heroClass: p.heroClass,
+          cosmetics: p.cosmetics,
           isAdmin: p.isAdmin,
           godMode: p.godMode,
           adminBoost: p.adminBoost,
@@ -1366,6 +1400,8 @@ export class GameEngine {
     this.projectiles = [];
     this.pickups.clear();
     this.killFeed = [];
+    this.events = [];
+    this.pendingEvents = [];
 
     this._initModeState();
     this._seedWorld();
@@ -1376,6 +1412,7 @@ export class GameEngine {
         name: h.name,
         colorId: h.colorId,
         heroClass: h.heroClass,
+        cosmetics: h.cosmetics,
         isBot: false,
         isAdmin: h.isAdmin
       });
@@ -1385,8 +1422,8 @@ export class GameEngine {
     }
 
     const modeInfo = GAME_MODES[this.gameMode];
-    this._pushKillFeed(`${modeInfo.icon} ${modeInfo.name} — Maç #${this.matchNumber} başladı!`, '#4ade80');
     this._emitEvent({ type: 'matchReset', matchNumber: this.matchNumber, gameMode: this.gameMode });
+    this._pushKillFeed(`${modeInfo.icon} ${modeInfo.name} — Maç #${this.matchNumber} başladı!`, '#4ade80');
   }
 
   _endMatch(isVictory = true, customSummary = null) {
@@ -1722,6 +1759,7 @@ export class GameEngine {
       if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
       if (p.dashTimer > 0) p.dashTimer = Math.max(0, p.dashTimer - dt);
       if (p.boostTimer > 0) p.boostTimer = Math.max(0, p.boostTimer - dt);
+      if (p.spawnShield > 0) p.spawnShield = Math.max(0, p.spawnShield - dt);
 
       if (p.input.dash && p.dashCooldown <= 0) {
         p.dashTimer = 0.36;
@@ -1980,7 +2018,7 @@ export class GameEngine {
       let bestD2 = (sk.isWaveMob ? 260 : 340) ** 2;
 
       for (const p of this.players.values()) {
-        if (!p.alive) continue;
+        if (!p.alive || p.spawnShield > 0) continue;
         const hd2 = distSq(sk.x, sk.y, p.x, p.y);
         if (hd2 < bestD2) {
           bestD2 = hd2;
@@ -2059,10 +2097,11 @@ export class GameEngine {
       this._resolveCircleCrates(sk, st.radius);
     }
 
-    // Soft separation between nearby skeletons
+    // Soft separation between nearby skeletons (and re-resolve crates so none get squeezed into walls)
     const skArr = [...this.skeletons.values()];
     for (let i = 0; i < skArr.length; i++) {
       const a = skArr[i];
+      let aMoved = false;
       for (let j = i + 1; j < skArr.length; j++) {
         const b = skArr[j];
         const dx = a.x - b.x;
@@ -2078,7 +2117,14 @@ export class GameEngine {
           a.y += ny * push;
           b.x -= nx * push;
           b.y -= ny * push;
+          aMoved = true;
+          b._sepMoved = true;
         }
+      }
+      if (aMoved || a._sepMoved) {
+        const st = SKELETON_STATS[a.tier] || SKELETON_STATS.normal;
+        this._resolveCircleCrates(a, st.radius);
+        a._sepMoved = false;
       }
     }
 
@@ -2102,7 +2148,7 @@ export class GameEngine {
 
       if (this.gameMode !== 'td' && pr.ownerId !== '__castle__') {
         for (const other of this.players.values()) {
-          if (this._areFriendly(owner, other) || !other.alive) continue;
+          if (this._areFriendly(owner, other) || !other.alive || other.spawnShield > 0) continue;
           if (distSq(pr.x, pr.y, other.x, other.y) <= 24 * 24) {
             hitTarget = { kind: 'hero', player: other, x: other.x, y: other.y };
             break;
@@ -2188,7 +2234,7 @@ export class GameEngine {
 
     if (this.gameMode !== 'td' && owner) {
       for (const other of this.players.values()) {
-        if (this._areFriendly(owner, other) || !other.alive) continue;
+        if (this._areFriendly(owner, other) || !other.alive || other.spawnShield > 0) continue;
         if (distSq(x, y, other.x, other.y) <= r2) {
           this._applyDamage({ kind: 'hero', player: other }, damage, owner);
         }
@@ -2242,6 +2288,7 @@ export class GameEngine {
         name: p.name,
         colorId: p.colorId,
         heroClass: p.heroClass,
+        cosmetics: p.cosmetics,
         isBot: p.isBot,
         isAdmin: !!p.isAdmin,
         godMode: !!p.godMode,
@@ -2257,11 +2304,15 @@ export class GameEngine {
         dashTimer: p.dashTimer,
         dashCooldown: Math.round(p.dashCooldown * 10) / 10,
         boostTimer: Math.round(p.boostTimer * 10) / 10,
+        spawnShield: Math.round((p.spawnShield || 0) * 10) / 10,
         gold: Math.round(p.gold),
         gp: Math.round(p.gp),
         totalGold: Math.round(p.totalGold),
         kills: p.kills,
         skeletonKills: p.skeletonKills,
+        bossKills: p.bossKills || 0,
+        towersBuilt: p.towersBuilt || 0,
+        highestUpgradeLv: p.highestUpgradeLv || 1,
         score: p.score,
         maxArmy: p.maxArmy,
         towerCount,

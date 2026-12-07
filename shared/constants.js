@@ -273,3 +273,160 @@ export const BOT_NAMES = [
   'EjderAvcısı', 'KorsanAli', 'ŞahinGöz', 'Turan', 'Fırtına',
   'AltınKılıç', 'Barbaros', 'Kartal', 'Zırhlı', 'Yıldırım'
 ];
+
+export const DEFAULT_COSMETICS = {
+  outfit: 'default',
+  hat: 'none',
+  weapon: 'default',
+  aura: 'none'
+};
+
+export const COSMETIC_CATALOG = {
+  outfit: [
+    { id: 'default', name: 'Kraliyet Zırhı', desc: 'Klasik komutan zırhı', price: 0, rarity: 'Temel', accent: '#3b82f6', icon: '🛡️' },
+    { id: 'shadow', name: 'Gölge Suikastçı', desc: 'Obsidyen siyah zırh & mor pelerin', price: 180, rarity: 'Nadir', accent: '#a855f7', icon: '🌑' },
+    { id: 'paladin', name: 'Altın Şövalye', desc: 'Parlak altın zırh & beyaz omuzluk', price: 260, rarity: 'Epik', accent: '#fbbf24', icon: '⚜️' },
+    { id: 'crimson', name: 'Kızıl Ejder', desc: 'Ateş işlemeli koyu kızıl zırh', price: 320, rarity: 'Epik', accent: '#ef4444', icon: '🐉' },
+    { id: 'frost', name: 'Buz Lordu', desc: 'Kristal buz zırhı & gümüş pelerin', price: 380, rarity: 'Epik', accent: '#38bdf8', icon: '❄️' },
+    { id: 'celestial', name: 'Yıldız İmparatoru', desc: 'Kozmik altın rünlü imparator zırhı', price: 550, rarity: 'Efsanevi', accent: '#fde047', icon: '🌟' }
+  ],
+  hat: [
+    { id: 'none', name: 'Sınıf Varsayılanı', desc: 'Kahramanın kendi başlığı', price: 0, rarity: 'Temel', accent: '#94a3b8', icon: '👤' },
+    { id: 'bandana', name: 'Savaşçı Bandanası', desc: 'Rüzgarda dalgalanan savaş bandı', price: 120, rarity: 'Nadir', accent: '#f97316', icon: '🔥' },
+    { id: 'viking', name: 'Viking Miğferi', desc: 'Çelik boynuzlu kuzey miğferi', price: 220, rarity: 'Nadir', accent: '#cbd5e1', icon: '⚔️' },
+    { id: 'royal_crown', name: 'Yakut Taç', desc: 'Kırmızı yakutlu altın imparator tacı', price: 300, rarity: 'Epik', accent: '#fbbf24', icon: '👑' },
+    { id: 'samurai', name: 'Samuray Kabuto', desc: 'Altın hilalli koyu demir miğfer', price: 360, rarity: 'Epik', accent: '#f43f5e', icon: '⛩️' },
+    { id: 'dragon_helm', name: 'Ejderha Miğferi', desc: 'Alev kanatlı siyah-altın miğfer', price: 500, rarity: 'Efsanevi', accent: '#f59e0b', icon: '🐲' }
+  ],
+  weapon: [
+    { id: 'default', name: 'Çelik Silah', desc: 'Standart dövme çelik silah', price: 0, rarity: 'Temel', accent: '#cbd5e1', icon: '⚔️' },
+    { id: 'flame', name: 'Alev Silahı', desc: 'Kor alevle parlayan sıcak silah', price: 240, rarity: 'Nadir', accent: '#fb923c', icon: '🔥' },
+    { id: 'frost_blade', name: 'Buzul Silahı', desc: 'Donmuş kristal parıltılı silah', price: 280, rarity: 'Epik', accent: '#38bdf8', icon: '🧊' },
+    { id: 'emerald_venom', name: 'Zümrüt Rün', desc: 'Parlak yeşil rünlü büyü silahı', price: 320, rarity: 'Epik', accent: '#4ade80', icon: '💚' },
+    { id: 'void_edge', name: 'Hiçlik Silahı', desc: 'Karanlık mor enerji kenarlı silah', price: 420, rarity: 'Efsanevi', accent: '#c084fc', icon: '🔮' }
+  ],
+  aura: [
+    { id: 'none', name: 'Aura Yok', desc: 'Sade zemin halkası', price: 0, rarity: 'Temel', accent: '#94a3b8', icon: '⭕' },
+    { id: 'fire_ring', name: 'Ateş Çemberi', desc: 'Dönen kor alev halkası', price: 250, rarity: 'Nadir', accent: '#f97316', icon: '🔥' },
+    { id: 'ice_stars', name: 'Buz Kristalleri', desc: 'Dönen buz mavisi yıldızlar', price: 300, rarity: 'Epik', accent: '#38bdf8', icon: '❄️' },
+    { id: 'royal_gold', name: 'Kraliyet Halesi', desc: 'Altın rünlü şanlı imparator halkası', price: 400, rarity: 'Efsanevi', accent: '#fbbf24', icon: '✨' },
+    { id: 'shadow_vortex', name: 'Gölge Girdabı', desc: 'Mor-siyah dönen karanlık girdap', price: 480, rarity: 'Efsanevi', accent: '#a855f7', icon: '🌀' }
+  ]
+};
+
+export function sanitizeCosmetics(raw) {
+  const out = { ...DEFAULT_COSMETICS };
+  if (!raw || typeof raw !== 'object') return out;
+  for (const slot of Object.keys(DEFAULT_COSMETICS)) {
+    const val = raw[slot];
+    if (typeof val === 'string' && COSMETIC_CATALOG[slot].some(item => item.id === val)) {
+      out[slot] = val;
+    }
+  }
+  return out;
+}
+
+export const QUEST_DEFS = [
+  // Daily Quests
+  {
+    id: 'daily_play_1',
+    scope: 'daily',
+    icon: '⚔️',
+    title: 'Arenaya Çık',
+    desc: 'Bugün 1 maç oyna',
+    stat: 'matchesPlayed',
+    target: 1,
+    reward: 80
+  },
+  {
+    id: 'daily_skel_12',
+    scope: 'daily',
+    icon: '💀',
+    title: 'İskelet Avcısı',
+    desc: 'Bugün 12 iskelet yok et',
+    stat: 'skeletonKills',
+    target: 12,
+    reward: 120
+  },
+  {
+    id: 'daily_army_16',
+    scope: 'daily',
+    icon: '🛡️',
+    title: 'Ordu Komutanı',
+    desc: 'Bir maçta ordunu 16 askere çıkar',
+    stat: 'bestArmy',
+    target: 16,
+    reward: 130
+  },
+  {
+    id: 'daily_kills_2',
+    scope: 'daily',
+    icon: '🏆',
+    title: 'Arena Fatihi',
+    desc: 'Bugün 2 rakip orduyu yok et',
+    stat: 'kills',
+    target: 2,
+    reward: 180
+  },
+  // Career Milestone Quests
+  {
+    id: 'career_win_1',
+    scope: 'career',
+    icon: '👑',
+    title: 'İlk Şampiyonluk',
+    desc: 'Herhangi bir modda 1 maç kazan',
+    stat: 'matchesWon',
+    target: 1,
+    reward: 260
+  },
+  {
+    id: 'career_towers_4',
+    scope: 'career',
+    icon: '🏰',
+    title: 'Kule Mimarı',
+    desc: 'Toplam 4 savunma kulesi dik',
+    stat: 'towersBuilt',
+    target: 4,
+    reward: 160
+  },
+  {
+    id: 'career_upg_3',
+    scope: 'career',
+    icon: '⬆️',
+    title: 'Usta Geliştirici',
+    desc: 'Bir birimi veya kahramanı Lv 3 yap',
+    stat: 'highestUpgradeLv',
+    target: 3,
+    reward: 190
+  },
+  {
+    id: 'career_kills_10',
+    scope: 'career',
+    icon: '🔥',
+    title: 'Savaş Lordu',
+    desc: 'Toplam 10 rakip ordu yok et',
+    stat: 'kills',
+    target: 10,
+    reward: 320
+  },
+  {
+    id: 'career_army_30',
+    scope: 'career',
+    icon: '⚔️',
+    title: 'Büyük Ordu',
+    desc: 'Bir maçta 30 askere ulaş',
+    stat: 'bestArmy',
+    target: 30,
+    reward: 350
+  },
+  {
+    id: 'career_win_3',
+    scope: 'career',
+    icon: '🌟',
+    title: 'Efsanevi Şampiyon',
+    desc: 'Toplam 3 maç kazan',
+    stat: 'matchesWon',
+    target: 3,
+    reward: 500
+  }
+];

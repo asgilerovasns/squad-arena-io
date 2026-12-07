@@ -9,16 +9,19 @@ import {
   MAX_ARMY_SIZE,
   MATCH_DURATION,
   DEFAULT_ADMIN_KEY,
-  TD_MAX_TEAM
+  TD_MAX_TEAM,
+  COSMETIC_CATALOG
 } from './shared/constants.js';
 import { GameEngine } from './shared/engine.js';
 import { GameRenderer } from './renderer.js';
 import { SoundManager } from './audio.js';
+import { AccountManager } from './account.js';
 
 const canvas = document.getElementById('gameCanvas');
 const minimapCanvas = document.getElementById('minimapCanvas');
 const renderer = new GameRenderer(canvas, minimapCanvas);
 const sound = new SoundManager();
+const accountMgr = new AccountManager();
 
 // Core UI Elements
 const lobbyOverlay = document.getElementById('lobbyOverlay');
@@ -46,11 +49,21 @@ const hudGP = document.getElementById('hudGP');
 const hudArmy = document.getElementById('hudArmy');
 const hudKills = document.getElementById('hudKills');
 const muteBtn = document.getElementById('muteBtn');
+const iconSoundOn = document.getElementById('iconSoundOn');
+const iconSoundOff = document.getElementById('iconSoundOff');
 const mobileToggleBtn = document.getElementById('mobileToggleBtn');
+const pauseBtn = document.getElementById('pauseBtn');
 const leaderboardPanel = document.getElementById('leaderboardPanel');
 const lbHeaderToggle = document.getElementById('lbHeaderToggle');
 const leaderboardList = document.getElementById('leaderboardList');
 const killFeedEl = document.getElementById('killFeed');
+
+// Pause Overlay
+const pauseOverlay = document.getElementById('pauseOverlay');
+const pauseSubtitle = document.getElementById('pauseSubtitle');
+const resumeBtn = document.getElementById('resumeBtn');
+const pauseMuteBtn = document.getElementById('pauseMuteBtn');
+const pauseLobbyBtn = document.getElementById('pauseLobbyBtn');
 
 // Bottom Hotbar
 const btnArcher = document.getElementById('btnArcher');
@@ -60,6 +73,7 @@ const btnArrowTower = document.getElementById('btnArrowTower');
 const btnCannonTower = document.getElementById('btnCannonTower');
 const btnAutoRecruit = document.getElementById('btnAutoRecruit');
 const autoStatus = document.getElementById('autoStatus');
+const dashPill = document.getElementById('dashPill');
 const dashFill = document.getElementById('dashFill');
 
 // Death Stats
@@ -73,6 +87,9 @@ const matchTimerPill = document.getElementById('matchTimerPill');
 const matchTimerText = document.getElementById('matchTimerText');
 const matchNumberTag = document.getElementById('matchNumberTag');
 const modeStatusPill = document.getElementById('modeStatusPill');
+const modeStatusText = document.getElementById('modeStatusText');
+const castleHpTrack = document.getElementById('castleHpTrack');
+const castleHpFill = document.getElementById('castleHpFill');
 const matchOverOverlay = document.getElementById('matchOverOverlay');
 const podiumCrownIcon = document.getElementById('podiumCrownIcon');
 const matchOverTitle = document.getElementById('matchOverTitle');
@@ -115,6 +132,12 @@ const mobDashBtn = document.getElementById('mobDashBtn');
 const mobArrowTowerBtn = document.getElementById('mobArrowTowerBtn');
 const mobCannonTowerBtn = document.getElementById('mobCannonTowerBtn');
 const mobUpgradeBtn = document.getElementById('mobUpgradeBtn');
+const mobUpgradeDot = document.getElementById('mobUpgradeDot');
+const mobArcherBtn = document.getElementById('mobArcherBtn');
+const mobKnightBtn = document.getElementById('mobKnightBtn');
+const mobMageBtn = document.getElementById('mobMageBtn');
+const mobAutoBtn = document.getElementById('mobAutoBtn');
+const mobAutoStatus = document.getElementById('mobAutoStatus');
 
 // App State
 let mode = 'local'; // 'online' or 'local'
@@ -130,13 +153,73 @@ let crates = [];
 let latestState = null;
 let myPlayerId = null;
 let isPlaying = false;
+let isPaused = false;
 let isAdmin = false;
 let adminPanelOpen = false;
 let upgradePanelOpen = false;
 let savedAdminKey = localStorage.getItem('squadio_admin_key') || '';
-let mobileControlsEnabled = ('ontouchstart' in window) || navigator.maxTouchPoints > 0 || window.innerWidth <= 860;
 
-// Persistent Career Profile
+function detectDefaultTouchMode() {
+  const coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  return window.innerWidth <= 860 || (coarse && window.innerWidth <= 1024);
+}
+let mobileUserOverride = null; // null = auto, true/false = manual user toggle
+let mobileControlsEnabled = detectDefaultTouchMode();
+
+// Account / Auth / Quests / Cosmetic Shop DOM
+const authOverlay = document.getElementById('authOverlay');
+const authTabLogin = document.getElementById('authTabLogin');
+const authTabRegister = document.getElementById('authTabRegister');
+const authForm = document.getElementById('authForm');
+const authUsernameInput = document.getElementById('authUsernameInput');
+const authPasswordInput = document.getElementById('authPasswordInput');
+const authErrorMsg = document.getElementById('authErrorMsg');
+const authSubmitBtn = document.getElementById('authSubmitBtn');
+const authGuestBtn = document.getElementById('authGuestBtn');
+
+const accountBarLoggedIn = document.getElementById('accountBarLoggedIn');
+const accountBarGuest = document.getElementById('accountBarGuest');
+const lobbyHeroMini = document.getElementById('lobbyHeroMini');
+const accUsernameText = document.getElementById('accUsernameText');
+const accCoinsText = document.getElementById('accCoinsText');
+const openQuestsBtn = document.getElementById('openQuestsBtn');
+const questBadgeCount = document.getElementById('questBadgeCount');
+const openShopBtn = document.getElementById('openShopBtn');
+const logoutBtn = document.getElementById('logoutBtn');
+const openAuthBtn = document.getElementById('openAuthBtn');
+const guestPreviewShopBtn = document.getElementById('guestPreviewShopBtn');
+
+const questsOverlay = document.getElementById('questsOverlay');
+const questsCoinText = document.getElementById('questsCoinText');
+const questsCloseBtn = document.getElementById('questsCloseBtn');
+const questTabDaily = document.getElementById('questTabDaily');
+const questTabCareer = document.getElementById('questTabCareer');
+const questListEl = document.getElementById('questListEl');
+
+const shopOverlay = document.getElementById('shopOverlay');
+const shopCoinText = document.getElementById('shopCoinText');
+const shopCloseBtn = document.getElementById('shopCloseBtn');
+const heroPreviewCanvas = document.getElementById('heroPreviewCanvas');
+const previewRarityBadge = document.getElementById('previewRarityBadge');
+const previewItemTitle = document.getElementById('previewItemTitle');
+const previewItemDesc = document.getElementById('previewItemDesc');
+const shopToast = document.getElementById('shopToast');
+const shopResetPreviewBtn = document.getElementById('shopResetPreviewBtn');
+const shopCatTabs = document.getElementById('shopCatTabs');
+const shopItemsGrid = document.getElementById('shopItemsGrid');
+
+const deathRewardBox = document.getElementById('deathRewardBox');
+const matchRewardBox = document.getElementById('matchRewardBox');
+
+let authMode = 'login'; // 'login' | 'register'
+let questTab = 'daily'; // 'daily' | 'career'
+let shopSlot = 'outfit';
+let previewCosmetics = accountMgr.getEquippedCosmetics();
+let previewFocusItem = COSMETIC_CATALOG.outfit[0];
+let shopToastTimer = null;
+let lastRewardedMatchNumber = -1;
+
+// Persistent Career Profile (guest fallback; logged-in users read from accountMgr)
 const career = loadCareer();
 function loadCareer() {
   try {
@@ -161,14 +244,376 @@ function saveCareer(stats) {
 }
 
 function renderCareerUI() {
-  careerBestScore.textContent = career.bestScore;
-  careerTotalGold.textContent = career.totalGold;
-  careerTotalKills.textContent = career.totalKills;
+  const acc = accountMgr.getAccount();
+  if (acc) {
+    careerBestScore.textContent = acc.careerStats.bestScore;
+    careerTotalGold.textContent = acc.careerStats.totalGold;
+    careerTotalKills.textContent = acc.careerStats.kills;
+  } else {
+    careerBestScore.textContent = career.bestScore;
+    careerTotalGold.textContent = career.totalGold;
+    careerTotalKills.textContent = career.totalKills;
+  }
 }
-renderCareerUI();
 
-// Restore nickname
-nicknameInput.value = localStorage.getItem('squadio_name') || '';
+function syncAccountUI() {
+  const acc = accountMgr.getAccount();
+  if (acc) {
+    accountBarLoggedIn.classList.remove('hidden');
+    accountBarGuest.classList.add('hidden');
+    accUsernameText.textContent = acc.username;
+    accCoinsText.textContent = acc.coins;
+    questsCoinText.textContent = acc.coins;
+    shopCoinText.textContent = acc.coins;
+
+    const claimable = accountMgr.getClaimableQuestCount();
+    questBadgeCount.textContent = claimable;
+    questBadgeCount.classList.toggle('hidden', claimable <= 0);
+  } else {
+    accountBarLoggedIn.classList.add('hidden');
+    accountBarGuest.classList.remove('hidden');
+    questsCoinText.textContent = '0';
+    shopCoinText.textContent = '0';
+  }
+  renderCareerUI();
+}
+
+const COIN_SVG_SM = '<svg class="inline-coin-svg" width="13" height="13" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#f59e0b" stroke="#78350f" stroke-width="2"/><circle cx="11" cy="11" r="6" fill="#fde047"/></svg>';
+
+function setAuthTab(tab) {
+  authMode = tab === 'register' ? 'register' : 'login';
+  authTabLogin.classList.toggle('active', authMode === 'login');
+  authTabRegister.classList.toggle('active', authMode === 'register');
+  authSubmitBtn.textContent = authMode === 'register' ? 'HESAP OLUŞTUR (+150 Altın)' : 'GİRİŞ YAP';
+  authErrorMsg.classList.add('hidden');
+}
+
+function openAuthModal(tab = 'login') {
+  setAuthTab(tab);
+  authPasswordInput.value = '';
+  authErrorMsg.classList.add('hidden');
+  questsOverlay.classList.add('hidden');
+  shopOverlay.classList.add('hidden');
+  lobbyOverlay.classList.add('hidden');
+  authOverlay.classList.remove('hidden');
+  setTimeout(() => authUsernameInput.focus(), 40);
+}
+
+function finishAuthToLobby() {
+  authOverlay.classList.add('hidden');
+  lobbyOverlay.classList.remove('hidden');
+  const acc = accountMgr.getAccount();
+  if (acc) {
+    nicknameInput.value = acc.username;
+    localStorage.setItem('squadio_name', acc.username);
+  }
+  previewCosmetics = accountMgr.getEquippedCosmetics();
+  syncAccountUI();
+}
+
+authTabLogin.addEventListener('click', () => setAuthTab('login'));
+authTabRegister.addEventListener('click', () => setAuthTab('register'));
+
+authForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  sound.unlock();
+  const u = authUsernameInput.value;
+  const p = authPasswordInput.value;
+  const res = authMode === 'register' ? accountMgr.register(u, p) : accountMgr.login(u, p);
+  if (!res.ok) {
+    authErrorMsg.textContent = res.error;
+    authErrorMsg.classList.remove('hidden');
+    return;
+  }
+  sound.playUpgrade();
+  finishAuthToLobby();
+});
+
+authGuestBtn.addEventListener('click', () => {
+  accountMgr.continueAsGuest();
+  finishAuthToLobby();
+});
+
+openAuthBtn.addEventListener('click', () => openAuthModal('login'));
+logoutBtn.addEventListener('click', () => {
+  accountMgr.logout();
+  syncAccountUI();
+  openAuthModal('login');
+});
+
+// Quests Modal
+function openQuestsModal() {
+  if (!accountMgr.isLoggedIn()) {
+    openAuthModal('register');
+    return;
+  }
+  shopOverlay.classList.add('hidden');
+  questsOverlay.classList.remove('hidden');
+  renderQuestsModal();
+}
+
+function closeQuestsModal() {
+  questsOverlay.classList.add('hidden');
+}
+
+function renderQuestsModal() {
+  syncAccountUI();
+  questTabDaily.classList.toggle('active', questTab === 'daily');
+  questTabCareer.classList.toggle('active', questTab === 'career');
+
+  const list = accountMgr.getQuests(questTab);
+  questListEl.innerHTML = '';
+  for (const q of list) {
+    const pct = Math.min(100, Math.round((q.progress / q.target) * 100));
+    const isReady = q.completed && !q.claimed;
+    const card = document.createElement('div');
+    card.className = `quest-card${isReady ? ' ready' : q.claimed ? ' claimed' : ''}`;
+
+    let actionHtml = `<div class="quest-reward-pill">+${q.reward} ${COIN_SVG_SM}</div>`;
+    if (isReady) {
+      actionHtml = `<button class="quest-claim-btn" type="button" data-claim-quest="${q.id}">ÖDÜLÜ AL (+${q.reward} Altın)</button>`;
+    } else if (q.claimed) {
+      actionHtml = `<div class="quest-claimed-tag">✓ Alındı</div>`;
+    }
+
+    card.innerHTML = `
+      <div class="quest-left">
+        <div class="quest-ico">${q.icon}</div>
+        <div class="quest-info">
+          <div class="quest-name">${escapeHtml(q.title)}</div>
+          <div class="quest-desc">${escapeHtml(q.desc)}</div>
+          <div class="quest-bar-row">
+            <div class="quest-track"><div class="quest-fill" style="width:${pct}%"></div></div>
+            <span class="quest-prog-txt">${q.progress} / ${q.target}</span>
+          </div>
+        </div>
+      </div>
+      <div class="quest-right">${actionHtml}</div>
+    `;
+    questListEl.appendChild(card);
+  }
+}
+
+openQuestsBtn.addEventListener('click', openQuestsModal);
+questsCloseBtn.addEventListener('click', closeQuestsModal);
+questTabDaily.addEventListener('click', () => { questTab = 'daily'; renderQuestsModal(); });
+questTabCareer.addEventListener('click', () => { questTab = 'career'; renderQuestsModal(); });
+
+questListEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-claim-quest]');
+  if (!btn) return;
+  const qid = btn.getAttribute('data-claim-quest');
+  const res = accountMgr.claimQuest(qid);
+  if (res.ok) {
+    sound.unlock();
+    sound.playUpgrade();
+    renderQuestsModal();
+  }
+});
+
+// Cosmetic Shop & Character Customization Modal
+function showShopToast(msg, isOk = false) {
+  shopToast.textContent = msg;
+  shopToast.classList.remove('hidden');
+  shopToast.classList.toggle('ok', isOk);
+  clearTimeout(shopToastTimer);
+  shopToastTimer = setTimeout(() => shopToast.classList.add('hidden'), 2600);
+}
+
+function rarityClass(r) {
+  return String(r || 'Temel').toLowerCase().replace(/[^a-z]/g, '') || 'temel';
+}
+
+function updatePreviewMeta(item) {
+  if (!item) return;
+  previewFocusItem = item;
+  previewItemTitle.textContent = item.name;
+  previewItemDesc.textContent = item.desc;
+  previewRarityBadge.textContent = item.rarity;
+  previewRarityBadge.className = `rarity-pill ${rarityClass(item.rarity)}`;
+
+  const eq = accountMgr.getEquippedCosmetics();
+  const isDiff = Object.keys(eq).some(k => eq[k] !== previewCosmetics[k]);
+  shopResetPreviewBtn.classList.toggle('hidden', !isDiff);
+}
+
+function openShopModal() {
+  questsOverlay.classList.add('hidden');
+  previewCosmetics = accountMgr.getEquippedCosmetics();
+  const currentList = COSMETIC_CATALOG[shopSlot] || COSMETIC_CATALOG.outfit;
+  const activeItem = currentList.find(i => i.id === previewCosmetics[shopSlot]) || currentList[0];
+  updatePreviewMeta(activeItem);
+  shopToast.classList.add('hidden');
+  shopOverlay.classList.remove('hidden');
+  renderShopGrid();
+}
+
+function closeShopModal() {
+  shopOverlay.classList.add('hidden');
+}
+
+function renderShopGrid() {
+  syncAccountUI();
+  const acc = accountMgr.getAccount();
+  const coins = acc ? acc.coins : 0;
+  const equipped = accountMgr.getEquippedCosmetics();
+  const list = COSMETIC_CATALOG[shopSlot] || [];
+
+  shopCatTabs.querySelectorAll('.shop-cat-btn').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-slot') === shopSlot);
+  });
+
+  shopItemsGrid.innerHTML = '';
+  for (const item of list) {
+    const owned = accountMgr.isOwned(shopSlot, item.id);
+    const isEquipped = equipped[shopSlot] === item.id;
+    const isPreviewing = previewCosmetics[shopSlot] === item.id && !isEquipped;
+    const canBuy = !!acc && coins >= item.price;
+
+    const card = document.createElement('div');
+    card.className = `shop-item-card${isEquipped ? ' equipped' : isPreviewing ? ' previewing' : ''}`;
+
+    let btnClass = 'shop-buy-btn';
+    let btnLabel = `${item.price} ${COIN_SVG_SM}`;
+    if (isEquipped) {
+      btnClass += ' equipped-btn';
+      btnLabel = '✓ Kuşanıldı';
+    } else if (owned) {
+      btnClass += ' equip-btn';
+      btnLabel = 'Kuşan';
+    } else if (!acc) {
+      btnClass += ' locked-btn';
+      btnLabel = `🔒 ${item.price} ${COIN_SVG_SM} (Giriş Yap)`;
+    } else if (canBuy) {
+      btnClass += ' can-buy';
+      btnLabel = `Satın Al • ${item.price} ${COIN_SVG_SM}`;
+    } else {
+      btnClass += ' locked-btn';
+      btnLabel = `${COIN_SVG_SM} ${item.price} Altın`;
+    }
+
+    card.innerHTML = `
+      <div>
+        <div class="shop-item-top">
+          <span class="shop-item-ico" style="background:${item.accent}28;border-color:${item.accent}88">${item.icon}</span>
+          <span class="shop-item-rar ${rarityClass(item.rarity)}">${item.rarity}</span>
+        </div>
+        <div class="shop-item-name" style="margin-top:6px">${escapeHtml(item.name)}</div>
+        <div class="shop-item-desc">${escapeHtml(item.desc)}</div>
+      </div>
+      <button type="button" class="${btnClass}" data-shop-action="${item.id}">${btnLabel}</button>
+    `;
+
+    card.addEventListener('click', (ev) => {
+      previewCosmetics[shopSlot] = item.id;
+      updatePreviewMeta(item);
+      if (ev.target && ev.target.closest('[data-shop-action]')) {
+        sound.unlock();
+        if (!acc && !owned) {
+          showShopToast('Kostüm satın almak için hesabına giriş yap!', false);
+          setTimeout(() => openAuthModal('register'), 600);
+          return;
+        }
+        if (isEquipped) return;
+        if (owned) {
+          accountMgr.equipCosmetic(shopSlot, item.id);
+          sound.playRecruit();
+          showShopToast(`✓ ${item.name} kuşanıldı!`, true);
+        } else {
+          const res = accountMgr.buyCosmetic(shopSlot, item.id);
+          if (!res.ok) {
+            showShopToast(res.error, false);
+          } else {
+            sound.playUpgrade();
+            showShopToast(`🎉 ${item.name} alındı ve kuşanıldı!`, true);
+          }
+        }
+        previewCosmetics = accountMgr.getEquippedCosmetics();
+        updatePreviewMeta(item);
+      }
+      renderShopGrid();
+    });
+
+    shopItemsGrid.appendChild(card);
+  }
+}
+
+openShopBtn.addEventListener('click', openShopModal);
+guestPreviewShopBtn.addEventListener('click', openShopModal);
+shopCloseBtn.addEventListener('click', closeShopModal);
+shopResetPreviewBtn.addEventListener('click', () => {
+  previewCosmetics = accountMgr.getEquippedCosmetics();
+  const list = COSMETIC_CATALOG[shopSlot] || [];
+  updatePreviewMeta(list.find(i => i.id === previewCosmetics[shopSlot]) || list[0]);
+  renderShopGrid();
+});
+
+shopCatTabs.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-slot]');
+  if (!btn) return;
+  shopSlot = btn.getAttribute('data-slot');
+  const list = COSMETIC_CATALOG[shopSlot] || [];
+  updatePreviewMeta(list.find(i => i.id === previewCosmetics[shopSlot]) || list[0]);
+  renderShopGrid();
+});
+
+function renderRewardBox(containerEl, rewardInfo) {
+  if (!containerEl) return;
+  if (!accountMgr.isLoggedIn()) {
+    containerEl.classList.remove('hidden');
+    containerEl.innerHTML = `
+      <div class="reward-headline">${COIN_SVG_SM} Hesabına giriş yaparsan her maçtan Hazine Altını kazanırsın!</div>
+      <button type="button" class="reward-quest-cta" data-open-auth-reward="1">Giriş Yap / Kayıt Ol (+150 Altın)</button>
+    `;
+    return;
+  }
+  if (!rewardInfo) {
+    containerEl.classList.add('hidden');
+    return;
+  }
+  containerEl.classList.remove('hidden');
+  const tags = rewardInfo.breakdown.map(t => `<span>${escapeHtml(t)}</span>`).join('');
+  const questBtn = rewardInfo.claimableQuests > 0
+    ? `<button type="button" class="reward-quest-cta" data-open-quests-reward="1">📜 ${rewardInfo.claimableQuests} Görev Ödülü Hazır! Al</button>`
+    : '';
+  containerEl.innerHTML = `
+    <div class="reward-headline">+${rewardInfo.totalCoins} Hazine Altını Kazandın! (Toplam: ${rewardInfo.newBalance} ${COIN_SVG_SM})</div>
+    <div class="reward-tags">${tags}</div>
+    ${questBtn}
+  `;
+}
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-open-quests-reward]')) {
+    deathOverlay.classList.add('hidden');
+    matchOverOverlay.classList.add('hidden');
+    leaveToLobby();
+    openQuestsModal();
+  } else if (e.target.closest('[data-open-auth-reward]')) {
+    deathOverlay.classList.add('hidden');
+    matchOverOverlay.classList.add('hidden');
+    leaveToLobby();
+    openAuthModal('register');
+  }
+});
+
+// Initial screen: show Login/Register screen first if user hasn't signed in or picked guest yet
+if (!accountMgr.hasChosenEntry()) {
+  lobbyOverlay.classList.add('hidden');
+  authOverlay.classList.remove('hidden');
+} else {
+  const acc = accountMgr.getAccount();
+  if (acc) {
+    nicknameInput.value = acc.username;
+    localStorage.setItem('squadio_name', acc.username);
+  }
+}
+syncAccountUI();
+
+// Restore nickname (for guest)
+if (!nicknameInput.value) {
+  nicknameInput.value = localStorage.getItem('squadio_name') || '';
+}
 
 // Build Lobby Selectors (Game Modes, Hero Classes, Colors)
 function buildLobbySelectors() {
@@ -210,6 +655,7 @@ function selectLobbyMode(gmId) {
   if (!GAME_MODES[gmId]) return;
   selectedGameMode = gmId;
   localStorage.setItem('squadio_mode', gmId);
+  killFeedEl.innerHTML = '';
   buildLobbySelectors();
 
   if (mode === 'online' && ws && ws.readyState === 1) {
@@ -329,24 +775,82 @@ mobDashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); pendingD
 mobArrowTowerBtn.addEventListener('click', () => sendPlaceTower('arrow'));
 mobCannonTowerBtn.addEventListener('click', () => sendPlaceTower('cannon'));
 mobUpgradeBtn.addEventListener('click', () => setUpgradePanelOpen(!upgradePanelOpen));
+mobArcherBtn.addEventListener('click', () => sendRecruit('archer'));
+mobKnightBtn.addEventListener('click', () => sendRecruit('knight'));
+mobMageBtn.addEventListener('click', () => sendRecruit('mage'));
+mobAutoBtn.addEventListener('click', () => sendToggleAuto());
 
-function syncMobileVisibility() {
+function syncMobileVisibility(isMatchStart = false) {
   const show = isPlaying && mobileControlsEnabled;
   mobileControls.classList.toggle('hidden', !show);
+  hud.classList.toggle('touch-active', show);
   mobileToggleBtn.classList.toggle('active', mobileControlsEnabled);
-  if (window.innerWidth <= 620) {
+  if (isMatchStart && window.innerWidth <= 860) {
     leaderboardPanel.classList.add('collapsed');
+  } else if (isMatchStart && window.innerWidth > 860) {
+    leaderboardPanel.classList.remove('collapsed');
   }
 }
 
 mobileToggleBtn.addEventListener('click', () => {
   mobileControlsEnabled = !mobileControlsEnabled;
+  mobileUserOverride = mobileControlsEnabled;
   syncMobileVisibility();
 });
 
 lbHeaderToggle.addEventListener('click', () => {
   leaderboardPanel.classList.toggle('collapsed');
 });
+
+function syncMuteUI(muted) {
+  iconSoundOn.classList.toggle('hidden', muted);
+  iconSoundOff.classList.toggle('hidden', !muted);
+  pauseMuteBtn.textContent = muted ? '🔇 Ses: Kapalı' : '🔊 Ses: Açık';
+}
+
+function toggleSoundMute() {
+  sound.unlock();
+  const muted = sound.toggleMute();
+  syncMuteUI(muted);
+}
+
+function setPaused(paused) {
+  if (!isPlaying && paused) return;
+  isPaused = !!paused;
+  if (isPaused) {
+    keys.clear();
+    resetJoystick();
+    setUpgradePanelOpen(false);
+    setAdminPanelOpen(false);
+    pauseSubtitle.textContent = mode === 'online'
+      ? 'Çok oyunculu maç arka planda devam eder. İstersen lobiye dönebilirsin.'
+      : 'Oyun duraklatıldı. Kaldığın yerden devam edebilir veya lobiye dönebilirsin.';
+  }
+  pauseOverlay.classList.toggle('hidden', !isPaused);
+}
+
+function leaveToLobby() {
+  setPaused(false);
+  isPlaying = false;
+  setUpgradePanelOpen(false);
+  setAdminPanelOpen(false);
+  keys.clear();
+  resetJoystick();
+  killFeedEl.innerHTML = '';
+
+  if (mode === 'online' && ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({ type: 'leave' }));
+  } else if (localEngine && myPlayerId) {
+    localEngine.removePlayer(myPlayerId);
+  }
+  myPlayerId = null;
+
+  syncMobileVisibility();
+  hud.classList.add('hidden');
+  deathOverlay.classList.add('hidden');
+  matchOverOverlay.classList.add('hidden');
+  lobbyOverlay.classList.remove('hidden');
+}
 
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
@@ -357,6 +861,9 @@ window.addEventListener('keydown', (e) => {
   }
 
   const active = document.activeElement;
+  if (active === authUsernameInput || active === authPasswordInput) {
+    return;
+  }
   if (active === nicknameInput) {
     if (e.key === 'Enter') startGame();
     return;
@@ -372,14 +879,43 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.key === 'Escape') {
+    if (!questsOverlay.classList.contains('hidden')) {
+      closeQuestsModal();
+      return;
+    }
+    if (!shopOverlay.classList.contains('hidden')) {
+      closeShopModal();
+      return;
+    }
+    if (!adminAuthOverlay.classList.contains('hidden')) {
+      closeAdminAuth();
+      return;
+    }
+    if (isPlaying) {
+      e.preventDefault();
+      if (upgradePanelOpen) {
+        setUpgradePanelOpen(false);
+      } else if (adminPanelOpen) {
+        setAdminPanelOpen(false);
+      } else {
+        setPaused(!isPaused);
+      }
+    }
+    return;
+  }
+
   const k = e.key.toLowerCase();
   keys.add(k);
 
   if (!isPlaying) {
+    if (!authOverlay.classList.contains('hidden') || !questsOverlay.classList.contains('hidden') || !shopOverlay.classList.contains('hidden')) return;
     if (e.key === 'Enter' && !lobbyOverlay.classList.contains('hidden')) startGame();
     if (e.key === 'Enter' && !deathOverlay.classList.contains('hidden')) startGame();
     return;
   }
+
+  if (isPaused) return;
 
   if (e.code === 'Space') {
     e.preventDefault();
@@ -405,6 +941,11 @@ window.addEventListener('keyup', (e) => {
   keys.delete(e.key.toLowerCase());
 });
 
+window.addEventListener('blur', () => {
+  keys.clear();
+  resetJoystick();
+});
+
 // Button Click Listeners
 btnArcher.addEventListener('click', () => sendRecruit('archer'));
 btnKnight.addEventListener('click', () => sendRecruit('knight'));
@@ -412,15 +953,16 @@ btnMage.addEventListener('click', () => sendRecruit('mage'));
 btnArrowTower.addEventListener('click', () => sendPlaceTower('arrow'));
 btnCannonTower.addEventListener('click', () => sendPlaceTower('cannon'));
 btnAutoRecruit.addEventListener('click', () => sendToggleAuto());
+dashPill.addEventListener('click', () => { if (isPlaying && !isPaused) pendingDash = true; });
 
 upgradeToggleBtn.addEventListener('click', () => setUpgradePanelOpen(!upgradePanelOpen));
 upgradeCloseBtn.addEventListener('click', () => setUpgradePanelOpen(false));
 
-muteBtn.addEventListener('click', () => {
-  sound.unlock();
-  const muted = sound.toggleMute();
-  muteBtn.textContent = muted ? '🔇' : '🔊';
-});
+muteBtn.addEventListener('click', toggleSoundMute);
+pauseBtn.addEventListener('click', () => setPaused(!isPaused));
+resumeBtn.addEventListener('click', () => setPaused(false));
+pauseMuteBtn.addEventListener('click', toggleSoundMute);
+pauseLobbyBtn.addEventListener('click', leaveToLobby);
 
 playBtn.addEventListener('click', startGame);
 respawnBtn.addEventListener('click', startGame);
@@ -568,9 +1110,12 @@ function sendAdminBroadcast() {
 
 window.addEventListener('resize', () => {
   renderer.resize();
-  if (window.innerWidth <= 860 && !mobileControlsEnabled) {
-    mobileControlsEnabled = true;
-    syncMobileVisibility();
+  if (mobileUserOverride === null) {
+    const autoTouch = detectDefaultTouchMode();
+    if (autoTouch !== mobileControlsEnabled) {
+      mobileControlsEnabled = autoTouch;
+      syncMobileVisibility(true);
+    }
   }
 });
 renderer.resize();
@@ -593,7 +1138,11 @@ function initNetworkOrLocal() {
     if (savedAdminKey) applyAdminAuth(savedAdminKey, true);
   };
 
-  if (location.protocol === 'file:' || location.hostname.endsWith('.github.io')) {
+  if (
+    location.protocol === 'file:' ||
+    location.hostname.endsWith('.github.io') ||
+    location.hostname === 'appassets.androidplatform.net'
+  ) {
     fallbackToLocal();
     return;
   }
@@ -660,10 +1209,20 @@ function startGame() {
   localStorage.setItem('squadio_name', name);
 
   isPlaying = true;
+  isPaused = false;
+  pauseOverlay.classList.add('hidden');
+  authOverlay.classList.add('hidden');
+  questsOverlay.classList.add('hidden');
+  shopOverlay.classList.add('hidden');
   lobbyOverlay.classList.add('hidden');
   deathOverlay.classList.add('hidden');
+  deathRewardBox.classList.add('hidden');
+  matchRewardBox.classList.add('hidden');
   hud.classList.remove('hidden');
-  syncMobileVisibility();
+  killFeedEl.innerHTML = '';
+  syncMobileVisibility(true);
+
+  const cosmetics = accountMgr.getEquippedCosmetics();
 
   if (mode === 'online' && ws && ws.readyState === 1) {
     ws.send(JSON.stringify({
@@ -671,7 +1230,8 @@ function startGame() {
       mode: selectedGameMode,
       name,
       colorId: selectedColor,
-      heroClass: selectedHeroClass
+      heroClass: selectedHeroClass,
+      cosmetics
     }));
   } else {
     if (!localEngine) {
@@ -686,6 +1246,7 @@ function startGame() {
       name,
       colorId: selectedColor,
       heroClass: selectedHeroClass,
+      cosmetics,
       isBot: false,
       isAdmin
     });
@@ -696,12 +1257,31 @@ function startGame() {
 
 function showDeathScreen(stats) {
   isPlaying = false;
+  isPaused = false;
+  pauseOverlay.classList.add('hidden');
   myPlayerId = null;
   setUpgradePanelOpen(false);
   setAdminPanelOpen(false);
   syncMobileVisibility();
   sound.playDeath();
   saveCareer(stats);
+
+  const reward = accountMgr.recordMatchOutcome({
+    won: false,
+    podiumRank: null,
+    score: stats.score ?? 0,
+    kills: stats.kills ?? 0,
+    skeletonKills: stats.skeletonKills ?? 0,
+    bossKills: stats.bossKills ?? 0,
+    maxArmy: stats.maxArmy ?? 1,
+    towersBuilt: stats.towersBuilt ?? 0,
+    highestUpgradeLv: stats.highestUpgradeLv ?? 1,
+    totalGold: stats.totalGold ?? 0,
+    survivedSec: stats.survivedSec ?? 0
+  });
+  syncAccountUI();
+  renderRewardBox(deathRewardBox, reward);
+
   hud.classList.add('hidden');
   deathOverlay.classList.remove('hidden');
 
@@ -783,14 +1363,14 @@ function pushKillFeedUI(entry) {
   item.style.color = entry.color || '#fde68a';
   item.textContent = entry.text;
   killFeedEl.prepend(item);
-  while (killFeedEl.children.length > 4) {
+  while (killFeedEl.children.length > 3) {
     killFeedEl.lastChild.remove();
   }
   setTimeout(() => {
     item.style.opacity = '0';
-    item.style.transition = 'opacity 0.4s';
-    setTimeout(() => item.remove(), 420);
-  }, 4500);
+    item.style.transition = 'opacity 0.35s';
+    setTimeout(() => item.remove(), 380);
+  }, 3800);
 }
 
 function handleEvents(events) {
@@ -798,7 +1378,9 @@ function handleEvents(events) {
   renderer.ingestEvents(events, myPlayerId);
 
   for (const ev of events) {
-    if (ev.type === 'killfeed') {
+    if (ev.type === 'matchReset') {
+      killFeedEl.innerHTML = '';
+    } else if (ev.type === 'killfeed') {
       pushKillFeedUI(ev.entry);
     } else if (isPlaying) {
       if (ev.type === 'pickup' && ev.playerId === myPlayerId) sound.playPickup(ev.kind);
@@ -835,15 +1417,22 @@ function updateHUD(state) {
   if (state.gameMode === 'royale') {
     modeStatusPill.classList.remove('hidden');
     modeStatusPill.classList.add('royale');
-    modeStatusPill.textContent = `🔥 Kalan: ${state.royaleAlive ?? 0} / ${state.royaleTotal ?? 12}`;
+    castleHpTrack.classList.add('hidden');
+    modeStatusText.textContent = `🔥 Kalan: ${state.royaleAlive ?? 0} / ${state.royaleTotal ?? 12}`;
   } else if (state.gameMode === 'td' && state.castle) {
     modeStatusPill.classList.remove('hidden', 'royale');
+    castleHpTrack.classList.remove('hidden');
     const waveTxt = state.tdNextWaveIn > 0
       ? `⏳ Dalga ${state.tdWave + 1} (${state.tdNextWaveIn}sn)`
       : `🌊 Dalga ${state.tdWave}/${state.tdMaxWaves}`;
-    modeStatusPill.textContent = `🏰 Kale ${state.castle.hp} HP • ${waveTxt} • 👥 ${state.tdDefenders}/${TD_MAX_TEAM}`;
+    modeStatusText.textContent = `🏰 Kale ${state.castle.hp}/${state.castle.maxHp} • ${waveTxt} • 👥 ${state.tdDefenders}/${TD_MAX_TEAM}`;
+    const pct = Math.max(0, Math.min(100, Math.round((state.castle.hp / Math.max(1, state.castle.maxHp)) * 100)));
+    castleHpFill.style.width = `${pct}%`;
+    castleHpFill.classList.toggle('warn', pct <= 50 && pct > 25);
+    castleHpFill.classList.toggle('crit', pct <= 25);
   } else {
     modeStatusPill.classList.add('hidden');
+    castleHpTrack.classList.add('hidden');
   }
 
   // Match Over Podium
@@ -855,6 +1444,33 @@ function updateHUD(state) {
     matchWinnerBanner.textContent = res.summary || (res.winner ? `👑 Şampiyon: ${res.winner.name} (${res.winner.score} Puan)` : 'Maç Sona Erdi');
     nextMatchCountdown.textContent = state.intermissionLeft ?? 0;
     adminInstantNewMatchBtn.classList.toggle('hidden', !isAdmin);
+
+    // Grant Victory / Podium Coin Rewards once per completed match!
+    if (isPlaying && myPlayerId && res.matchNumber !== lastRewardedMatchNumber) {
+      lastRewardedMatchNumber = res.matchNumber;
+      const myEntry = state.players.find(p => p.id === myPlayerId);
+      const rankIdx = (res.rankings || []).findIndex(r => r.id === myPlayerId);
+      const podiumRank = rankIdx >= 0 ? rankIdx + 1 : null;
+      const won = res.gameMode === 'td'
+        ? res.isVictory !== false
+        : !!(res.winner && res.winner.id === myPlayerId);
+
+      const reward = accountMgr.recordMatchOutcome({
+        won,
+        podiumRank,
+        score: myEntry ? myEntry.score : 0,
+        kills: myEntry ? myEntry.kills : 0,
+        skeletonKills: myEntry ? myEntry.skeletonKills : 0,
+        bossKills: myEntry ? (myEntry.bossKills || 0) : 0,
+        maxArmy: myEntry ? myEntry.maxArmy : 1,
+        towersBuilt: myEntry ? (myEntry.towersBuilt || 0) : 0,
+        highestUpgradeLv: myEntry ? (myEntry.highestUpgradeLv || 1) : 1,
+        totalGold: myEntry ? myEntry.totalGold : 0,
+        survivedSec: 60
+      });
+      syncAccountUI();
+      renderRewardBox(matchRewardBox, reward);
+    }
 
     podiumList.innerHTML = '';
     const medals = ['🥇', '🥈', '🥉', '4.', '5.'];
@@ -904,16 +1520,28 @@ function updateHUD(state) {
   hudKills.textContent = me.kills;
 
   const canAddUnit = me.units.length < MAX_ARMY_SIZE;
-  updateActionBtn(btnArcher, canAddUnit && me.gold >= UNIT_TYPES.archer.cost);
-  updateActionBtn(btnKnight, canAddUnit && me.gold >= UNIT_TYPES.knight.cost);
-  updateActionBtn(btnMage, canAddUnit && me.gold >= UNIT_TYPES.mage.cost);
+  const affArcher = canAddUnit && me.gold >= UNIT_TYPES.archer.cost;
+  const affKnight = canAddUnit && me.gold >= UNIT_TYPES.knight.cost;
+  const affMage = canAddUnit && me.gold >= UNIT_TYPES.mage.cost;
+  updateActionBtn(btnArcher, affArcher);
+  updateActionBtn(btnKnight, affKnight);
+  updateActionBtn(btnMage, affMage);
+  updateActionBtn(mobArcherBtn, affArcher);
+  updateActionBtn(mobKnightBtn, affKnight);
+  updateActionBtn(mobMageBtn, affMage);
 
   const canBuildTower = (me.towerCount || 0) < maxTowers;
-  updateActionBtn(btnArrowTower, canBuildTower && me.gold >= TOWER_TYPES.arrow.cost);
-  updateActionBtn(btnCannonTower, canBuildTower && me.gold >= TOWER_TYPES.cannon.cost);
+  const affArrowT = canBuildTower && me.gold >= TOWER_TYPES.arrow.cost;
+  const affCannonT = canBuildTower && me.gold >= TOWER_TYPES.cannon.cost;
+  updateActionBtn(btnArrowTower, affArrowT);
+  updateActionBtn(btnCannonTower, affCannonT);
+  updateActionBtn(mobArrowTowerBtn, affArrowT);
+  updateActionBtn(mobCannonTowerBtn, affCannonT);
 
   btnAutoRecruit.classList.toggle('active', !!me.autoRecruit);
   autoStatus.textContent = me.autoRecruit ? 'AÇIK' : 'KAPALI';
+  mobAutoBtn.classList.toggle('active', !!me.autoRecruit);
+  mobAutoStatus.textContent = me.autoRecruit ? 'AÇIK' : 'KAPALI';
 
   const cdPct = Math.max(0, Math.min(1, 1 - (me.dashCooldown || 0) / 3.8));
   dashFill.style.width = `${Math.round(cdPct * 100)}%`;
@@ -945,6 +1573,7 @@ function updateHUD(state) {
     }
   }
   upgradeDot.classList.toggle('hidden', !anyAffordableUpgrade);
+  mobUpgradeDot.classList.toggle('hidden', !anyAffordableUpgrade);
 
   if (upgradePanelOpen) {
     upgGoldText.textContent = me.gold;
@@ -996,7 +1625,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
-  if (isPlaying && myPlayerId) {
+  if (isPlaying && myPlayerId && !isPaused) {
     const inp = computeMovementInput();
     const dash = pendingDash;
     pendingDash = false;
@@ -1012,7 +1641,7 @@ function frame(now) {
     }
   }
 
-  if (mode === 'local' && localEngine) {
+  if (mode === 'local' && localEngine && !(isPlaying && isPaused)) {
     localEngine.step(dt);
     latestState = localEngine.getSnapshot();
     handleEvents(latestState.events);
@@ -1024,6 +1653,9 @@ function frame(now) {
           score: p.score,
           kills: p.kills,
           skeletonKills: p.skeletonKills,
+          bossKills: p.bossKills || 0,
+          towersBuilt: p.towersBuilt || 0,
+          highestUpgradeLv: p.highestUpgradeLv || 1,
           maxArmy: p.maxArmy,
           totalGold: Math.round(p.totalGold),
           survivedSec: Math.round(localEngine.time - p.spawnTime)
@@ -1033,7 +1665,21 @@ function frame(now) {
     }
   }
 
-  renderer.render(latestState, crates, myPlayerId, dt);
+  renderer.render(latestState, crates, myPlayerId, isPlaying && isPaused ? 0 : dt);
+
+  if (!shopOverlay.classList.contains('hidden')) {
+    renderer.renderHeroPreview(heroPreviewCanvas, {
+      heroClass: selectedHeroClass,
+      colorId: selectedColor,
+      cosmetics: previewCosmetics
+    });
+  } else if (!lobbyOverlay.classList.contains('hidden') && accountMgr.isLoggedIn()) {
+    renderer.renderHeroPreview(lobbyHeroMini, {
+      heroClass: selectedHeroClass,
+      colorId: selectedColor,
+      cosmetics: accountMgr.getEquippedCosmetics()
+    });
+  }
 
   hudAccum += dt;
   if (hudAccum >= 0.12) {

@@ -121,6 +121,7 @@ wss.on('connection', (ws) => {
         name: msg.name,
         colorId: msg.colorId,
         heroClass: msg.heroClass || 'king',
+        cosmetics: msg.cosmetics || null,
         isBot: false,
         isAdmin: meta.isAdmin
       });
@@ -136,6 +137,9 @@ wss.on('connection', (ws) => {
       engine.placeTower(meta.playerId, msg.towerType);
     } else if (msg.type === 'toggleAuto' && meta.playerId) {
       engine.toggleAutoRecruit(meta.playerId);
+    } else if (msg.type === 'leave' && meta.playerId) {
+      engine.removePlayer(meta.playerId);
+      meta.playerId = null;
     } else if (msg.type === 'adminAction') {
       if (!meta.isAdmin) {
         ws.send(JSON.stringify({ type: 'adminAuthResult', ok: false }));
@@ -152,6 +156,7 @@ wss.on('connection', (ws) => {
             name: oldPlayer.name,
             colorId: oldPlayer.colorId,
             heroClass: oldPlayer.heroClass,
+            cosmetics: oldPlayer.cosmetics,
             isBot: false,
             isAdmin: true
           });
@@ -196,6 +201,9 @@ setInterval(() => {
             score: p.score,
             kills: p.kills,
             skeletonKills: p.skeletonKills,
+            bossKills: p.bossKills || 0,
+            towersBuilt: p.towersBuilt || 0,
+            highestUpgradeLv: p.highestUpgradeLv || 1,
             maxArmy: p.maxArmy,
             totalGold: Math.round(p.totalGold),
             survivedSec: Math.round(eng.time - p.spawnTime)
