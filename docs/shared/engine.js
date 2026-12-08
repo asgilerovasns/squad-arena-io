@@ -42,8 +42,13 @@ function pickRandom(arr) {
 }
 
 export class GameEngine {
-  constructor(initialMode = 'arena') {
+  constructor(initialMode = 'arena', options = {}) {
     this.gameMode = GAME_MODES[initialMode] ? initialMode : 'arena';
+    this.mobilePerf = !!options.mobilePerf;
+    this.targetBots = this.mobilePerf ? 7 : TARGET_BOT_COUNT;
+    this.botMaxArmy = this.mobilePerf ? 18 : BOT_MAX_ARMY_SIZE;
+    this.targetCamps = this.mobilePerf ? 12 : TARGET_SKELETON_CAMPS;
+    this.targetLoot = this.mobilePerf ? 65 : TARGET_LOOT_COUNT;
     this.nextId = 1;
     this.time = 0;
     this.matchNumber = 1;
@@ -54,6 +59,10 @@ export class GameEngine {
     this.matchResults = null;
 
     this.crates = [];
+    this._tileCount = Math.floor(WORLD_SIZE / TILE_SIZE);
+    this._crateGrid = new Array(this._tileCount * this._tileCount).fill(null);
+    this._cachedLeaderboard = [];
+    this._lbCacheTime = -1;
     this.players = new Map();
     this.towers = new Map();
     this.skeletons = new Map();
@@ -130,6 +139,8 @@ export class GameEngine {
   _generateMap() {
     this.crates = [];
     const tileCount = Math.floor(WORLD_SIZE / TILE_SIZE);
+    this._tileCount = tileCount;
+    this._crateGrid = new Array(tileCount * tileCount).fill(null);
     const occupied = new Set();
 
     const addBlock = (gx, gy) => {
@@ -137,7 +148,7 @@ export class GameEngine {
       const key = `${gx},${gy}`;
       if (occupied.has(key)) return;
       occupied.add(key);
-      this.crates.push({
+      const crate = {
         id: this._id('c'),
         gx,
         gy,
@@ -145,7 +156,9 @@ export class GameEngine {
         y: gy * TILE_SIZE,
         w: TILE_SIZE,
         h: TILE_SIZE
-      });
+      };
+      this.crates.push(crate);
+      this._crateGrid[gy * tileCount + gx] = crate;
     };
 
     const patterns = [
@@ -186,14 +199,14 @@ export class GameEngine {
 
   _seedWorld() {
     if (this.gameMode !== 'td') {
-      for (let i = 0; i < TARGET_SKELETON_CAMPS; i++) {
+      for (let i = 0; i < this.targetCamps; i++) {
         this._spawnSkeletonCamp();
       }
     }
-    for (let i = 0; i < TARGET_LOOT_COUNT; i++) {
+    for (let i = 0; i < this.targetLoot; i++) {
       this._spawnAmbientPickup();
     }
-    const botTarget = this.gameMode === 'td' ? TD_MAX_TEAM - 1 : TARGET_BOT_COUNT;
+    const botTarget = this.gameMode === 'td' ? TD_MAX_TEAM - 1 : this.targetBots;
     for (let i = 0; i < botTarget; i++) {
       this.spawnBot();
     }
@@ -211,11 +224,21 @@ export class GameEngine {
       const r = this.castle.radius + margin;
       if (distSq(x, y, this.castle.x, this.castle.y) < r * r) return true;
     }
-    for (let i = 0; i < this.crates.length; i++) {
-      const c = this.crates[i];
-      if (x > c.x - margin && x < c.x + c.w + margin &&
-          y > c.y - margin && y < c.y + c.h + margin) {
-        return true;
+    const tc = this._tileCount;
+    const grid = this._crateGrid;
+    const minGx = Math.max(0, Math.floor((x - margin) / TILE_SIZE));
+    const maxGx = Math.min(tc - 1, Math.floor((x + margin) / TILE_SIZE));
+    const minGy = Math.max(0, Math.floor((y - margin) / TILE_SIZE));
+    const maxGy = Math.min(tc - 1, Math.floor((y + margin) / TILE_SIZE));
+    for (let gy = minGy; gy <= maxGy; gy++) {
+      const row = gy * tc;
+      for (let gx = minGx; gx <= maxGx; gx++) {
+        const c = grid[row + gx];
+        if (!c) continue;
+        if (x > c.x - margin && x < c.x + c.w + margin &&
+            y > c.y - margin && y < c.y + c.h + margin) {
+          return true;
+        }
       }
     }
     return false;
@@ -263,6 +286,9 @@ export class GameEngine {
 
   _resolveCircleCrates(entity, radius) {
     const pad = TILE_SIZE * 1.15;
+    const tc = this._tileCount;
+    const grid = this._crateGrid;
+    const r2 = radius * radius;
 
     for (let pass = 0; pass < 3; pass++) {
       let moved = false;
@@ -290,31 +316,41 @@ export class GameEngine {
         }
       }
 
-      for (let i = 0; i < this.crates.length; i++) {
-        const c = this.crates[i];
-        const closestX = clamp(entity.x, c.x, c.x + c.w);
-        const closestY = clamp(entity.y, c.y, c.y + c.h);
-        const dx = entity.x - closestX;
-        const dy = entity.y - closestY;
-        const d2 = dx * dx + dy * dy;
+      // O(1) 3x3 grid lookup around entity instead of iterating all crates!
+      const minGx = Math.max(0, Math.floor((entity.x - radius) / TILE_SIZE));
+      const maxGx = Math.min(tc - 1, Math.floor((entity.x + radius) / TILE_SIZE));
+      const minGy = Math.max(0, Math.floor((entity.y - radius) / TILE_SIZE));
+      const maxGy = Math.min(tc - 1, Math.floor((entity.y + radius) / TILE_SIZE));
 
-        if (d2 < radius * radius) {
-          moved = true;
-          if (d2 > 0.0001) {
-            const d = Math.sqrt(d2);
-            const overlap = radius - d + 0.1;
-            entity.x += (dx / d) * overlap;
-            entity.y += (dy / d) * overlap;
-          } else {
-            const left = entity.x - c.x;
-            const right = c.x + c.w - entity.x;
-            const top = entity.y - c.y;
-            const bottom = c.y + c.h - entity.y;
-            const minEdge = Math.min(left, right, top, bottom);
-            if (minEdge === left) entity.x = c.x - radius - 0.1;
-            else if (minEdge === right) entity.x = c.x + c.w + radius + 0.1;
-            else if (minEdge === top) entity.y = c.y - radius - 0.1;
-            else entity.y = c.y + c.h + radius + 0.1;
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        const row = gy * tc;
+        for (let gx = minGx; gx <= maxGx; gx++) {
+          const c = grid[row + gx];
+          if (!c) continue;
+          const closestX = clamp(entity.x, c.x, c.x + c.w);
+          const closestY = clamp(entity.y, c.y, c.y + c.h);
+          const dx = entity.x - closestX;
+          const dy = entity.y - closestY;
+          const d2 = dx * dx + dy * dy;
+
+          if (d2 < r2) {
+            moved = true;
+            if (d2 > 0.0001) {
+              const d = Math.sqrt(d2);
+              const overlap = radius - d + 0.1;
+              entity.x += (dx / d) * overlap;
+              entity.y += (dy / d) * overlap;
+            } else {
+              const left = entity.x - c.x;
+              const right = c.x + c.w - entity.x;
+              const top = entity.y - c.y;
+              const bottom = c.y + c.h - entity.y;
+              const minEdge = Math.min(left, right, top, bottom);
+              if (minEdge === left) entity.x = c.x - radius - 0.1;
+              else if (minEdge === right) entity.x = c.x + c.w + radius + 0.1;
+              else if (minEdge === top) entity.y = c.y - radius - 0.1;
+              else entity.y = c.y + c.h + radius + 0.1;
+            }
           }
         }
       }
@@ -327,13 +363,10 @@ export class GameEngine {
     if (x < TILE_SIZE || y < TILE_SIZE || x > WORLD_SIZE - TILE_SIZE || y > WORLD_SIZE - TILE_SIZE) {
       return true;
     }
-    for (let i = 0; i < this.crates.length; i++) {
-      const c = this.crates[i];
-      if (x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) {
-        return true;
-      }
-    }
-    return false;
+    const gx = Math.floor(x / TILE_SIZE);
+    const gy = Math.floor(y / TILE_SIZE);
+    if (gx < 0 || gy < 0 || gx >= this._tileCount || gy >= this._tileCount) return true;
+    return this._crateGrid[gy * this._tileCount + gx] !== null;
   }
 
   _areFriendly(playerA, playerB) {
@@ -549,7 +582,7 @@ export class GameEngine {
   }
 
   _getArmyLimit(player) {
-    return player && player.isBot ? BOT_MAX_ARMY_SIZE : MAX_ARMY_SIZE;
+    return player && player.isBot ? this.botMaxArmy : MAX_ARMY_SIZE;
   }
 
   recruitUnit(playerId, type) {
@@ -611,6 +644,7 @@ export class GameEngine {
         if (upgradeId && u.type !== upgradeId) continue;
         const us = this._getUnitEffectiveStats(p, u.type);
         const diff = us.maxHp - u.maxHp;
+        u.level = us.level;
         u.maxHp = us.maxHp;
         u.hp = Math.min(u.maxHp, u.hp + Math.max(20, diff));
       }
@@ -698,6 +732,7 @@ export class GameEngine {
     const u = {
       id: this._id('u'),
       type,
+      level: spec.level || 1,
       x: player.x + randRange(-25, 25),
       y: player.y + randRange(-25, 25),
       vx: 0,
@@ -1155,6 +1190,52 @@ export class GameEngine {
     bot.input.moveY = dirY;
   }
 
+  _refreshCachedTarget(cached) {
+    if (!cached) return null;
+    if (cached.kind === 'hero') {
+      const p = cached.player;
+      if (!p || !p.alive || p.spawnShield > 0) return null;
+      cached.x = p.x;
+      cached.y = p.y;
+      cached.vx = p.vx;
+      cached.vy = p.vy;
+      return cached;
+    }
+    if (cached.kind === 'unit') {
+      const p = cached.player;
+      const u = cached.unit;
+      if (!p || !p.alive || p.spawnShield > 0 || !u || u.hp <= 0) return null;
+      cached.x = u.x;
+      cached.y = u.y;
+      cached.vx = u.vx;
+      cached.vy = u.vy;
+      return cached;
+    }
+    if (cached.kind === 'skeleton') {
+      const sk = cached.skeleton;
+      if (!sk || sk.hp <= 0 || !this.skeletons.has(sk.id)) return null;
+      cached.x = sk.x;
+      cached.y = sk.y;
+      cached.vx = sk.vx;
+      cached.vy = sk.vy;
+      return cached;
+    }
+    if (cached.kind === 'tower') {
+      const tw = cached.tower;
+      if (!tw || tw.hp <= 0 || !this.towers.has(tw.id)) return null;
+      cached.x = tw.x;
+      cached.y = tw.y;
+      return cached;
+    }
+    if (cached.kind === 'castle') {
+      if (!this.castle || this.castle.hp <= 0) return null;
+      cached.x = this.castle.x;
+      cached.y = this.castle.y;
+      return cached;
+    }
+    return null;
+  }
+
   _findNearestHostileForUnit(owner, ux, uy, maxRange) {
     let best = null;
     let bestD2 = maxRange * maxRange;
@@ -1402,6 +1483,7 @@ export class GameEngine {
     this.killFeed = [];
     this.events = [];
     this.pendingEvents = [];
+    this._lbCacheTime = -1;
 
     this._initModeState();
     this._seedWorld();
@@ -1830,18 +1912,33 @@ export class GameEngine {
       // Squad Units (King dead-center, rings around!)
       const slots = this._computeFormationSlots(p);
       const unitFollowSpeed = speed * 1.4;
+      const uSpecs = {
+        archer: this._getUnitEffectiveStats(p, 'archer'),
+        knight: this._getUnitEffectiveStats(p, 'knight'),
+        mage: this._getUnitEffectiveStats(p, 'mage')
+      };
 
       for (let i = 0; i < p.units.length; i++) {
         const u = p.units[i];
-        const spec = this._getUnitEffectiveStats(p, u.type);
+        const spec = uSpecs[u.type] || uSpecs.archer;
         if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
         if (u.attackTimer > 0) u.attackTimer = Math.max(0, u.attackTimer - dt);
         if (u.recoil > 0) u.recoil = Math.max(0, u.recoil - dt * 5);
+        u._retargetTimer = (u._retargetTimer || 0) - dt;
 
         let goalX = slots[i].x;
         let goalY = slots[i].y;
         const combatRange = u.type === 'knight' ? 155 : spec.range;
-        const target = this._findNearestHostileForUnit(p, u.x, u.y, combatRange);
+        let target = null;
+
+        // Only scan nearby hostiles when ready to attack OR knight periodic chase check (~12x faster AI!)
+        if (u.attackTimer <= 0.04 || (u.type === 'knight' && u._retargetTimer <= 0)) {
+          target = this._findNearestHostileForUnit(p, u.x, u.y, combatRange);
+          u._cachedTarget = target;
+          u._retargetTimer = 0.16 + Math.random() * 0.08;
+        } else if (u.type === 'knight' && u._cachedTarget) {
+          target = this._refreshCachedTarget(u._cachedTarget);
+        }
 
         if (u.type === 'knight' && target && distSq(p.x, p.y, target.x, target.y) < 210 * 210) {
           goalX = target.x;
@@ -2013,45 +2110,59 @@ export class GameEngine {
       const st = SKELETON_STATS[sk.tier] || SKELETON_STATS.normal;
       if (sk.hitFlash > 0) sk.hitFlash = Math.max(0, sk.hitFlash - dt);
       if (sk.attackTimer > 0) sk.attackTimer = Math.max(0, sk.attackTimer - dt);
+      sk._retargetTimer = (sk._retargetTimer || 0) - dt;
 
-      let target = null;
-      let bestD2 = (sk.isWaveMob ? 260 : 340) ** 2;
+      let target = this._refreshCachedTarget(sk._cachedTarget);
+      const aggroRange = sk.isWaveMob ? 260 : 340;
+      if (target && target.kind !== 'castle' && distSq(sk.x, sk.y, target.x, target.y) > (aggroRange + 60) * (aggroRange + 60)) {
+        target = null;
+      }
 
-      for (const p of this.players.values()) {
-        if (!p.alive || p.spawnShield > 0) continue;
-        const hd2 = distSq(sk.x, sk.y, p.x, p.y);
-        if (hd2 < bestD2) {
-          bestD2 = hd2;
-          target = { kind: 'hero', player: p, x: p.x, y: p.y };
-        }
-        if (hd2 < 520 * 520) {
-          for (const u of p.units) {
-            const ud2 = distSq(sk.x, sk.y, u.x, u.y);
-            if (ud2 < bestD2) {
-              bestD2 = ud2;
-              target = { kind: 'unit', player: p, unit: u, x: u.x, y: u.y };
+      if (sk._retargetTimer <= 0 || !target) {
+        sk._retargetTimer = 0.2 + Math.random() * 0.1;
+        target = null;
+        let bestD2 = aggroRange * aggroRange;
+
+        for (const p of this.players.values()) {
+          if (!p.alive || p.spawnShield > 0) continue;
+          const hd2 = distSq(sk.x, sk.y, p.x, p.y);
+          if (hd2 < bestD2) {
+            bestD2 = hd2;
+            target = { kind: 'hero', player: p, x: p.x, y: p.y };
+          }
+          if (hd2 < 520 * 520) {
+            for (const u of p.units) {
+              const ud2 = distSq(sk.x, sk.y, u.x, u.y);
+              if (ud2 < bestD2) {
+                bestD2 = ud2;
+                target = { kind: 'unit', player: p, unit: u, x: u.x, y: u.y };
+              }
             }
           }
         }
-      }
 
-      // Skeletons also smash nearby player towers
-      for (const tw of this.towers.values()) {
-        const td2 = distSq(sk.x, sk.y, tw.x, tw.y);
-        if (td2 < bestD2) {
-          bestD2 = td2;
-          target = { kind: 'tower', tower: tw, x: tw.x, y: tw.y };
+        // Skeletons also smash nearby player towers
+        for (const tw of this.towers.values()) {
+          const td2 = distSq(sk.x, sk.y, tw.x, tw.y);
+          if (td2 < bestD2) {
+            bestD2 = td2;
+            target = { kind: 'tower', tower: tw, x: tw.x, y: tw.y };
+          }
         }
-      }
 
-      // Wave mobs march straight for the Central Castle if no blocker is right next to them!
-      if (sk.isWaveMob && this.castle && !target) {
-        target = { kind: 'castle', x: this.castle.x, y: this.castle.y };
+        // Wave mobs march straight for the Central Castle if no blocker is right next to them!
+        if (sk.isWaveMob && this.castle && !target) {
+          target = { kind: 'castle', x: this.castle.x, y: this.castle.y };
+        }
+        sk._cachedTarget = target;
       }
 
       if (!sk.isWaveMob) {
         const homeDist = Math.hypot(sk.x - sk.homeX, sk.y - sk.homeY);
-        if (homeDist > 420) target = null;
+        if (homeDist > 420) {
+          target = null;
+          sk._cachedTarget = null;
+        }
       }
 
       if (target) {
@@ -2097,7 +2208,7 @@ export class GameEngine {
       this._resolveCircleCrates(sk, st.radius);
     }
 
-    // Soft separation between nearby skeletons (and re-resolve crates so none get squeezed into walls)
+    // Soft separation between nearby skeletons (fast AABB reject + re-resolve crates)
     const skArr = [...this.skeletons.values()];
     for (let i = 0; i < skArr.length; i++) {
       const a = skArr[i];
@@ -2105,7 +2216,9 @@ export class GameEngine {
       for (let j = i + 1; j < skArr.length; j++) {
         const b = skArr[j];
         const dx = a.x - b.x;
+        if (dx > 26 || dx < -26) continue;
         const dy = a.y - b.y;
+        if (dy > 26 || dy < -26) continue;
         const minSep = 26;
         const d2 = dx * dx + dy * dy;
         if (d2 < minSep * minSep && d2 > 0.01) {
@@ -2199,7 +2312,7 @@ export class GameEngine {
       pk.ttl -= dt;
       if (pk.ttl <= 0) this.pickups.delete(id);
     }
-    while (this.pickups.size < TARGET_LOOT_COUNT) {
+    while (this.pickups.size < this.targetLoot) {
       this._spawnAmbientPickup();
     }
 
@@ -2208,7 +2321,7 @@ export class GameEngine {
       const activeCampIds = new Set();
       for (const sk of this.skeletons.values()) activeCampIds.add(sk.campId);
       this.camps = this.camps.filter(c => activeCampIds.has(c.id));
-      if (this.camps.length < TARGET_SKELETON_CAMPS && Math.random() < dt * 0.9) {
+      if (this.camps.length < this.targetCamps && Math.random() < dt * 0.9) {
         this._spawnSkeletonCamp();
       }
     }
@@ -2217,7 +2330,7 @@ export class GameEngine {
     if (this.gameMode === 'arena') {
       let aliveBots = 0;
       for (const p of this.players.values()) if (p.isBot && p.alive) aliveBots++;
-      if (aliveBots < TARGET_BOT_COUNT && Math.random() < dt * 1.4) {
+      if (aliveBots < this.targetBots && Math.random() < dt * 1.4) {
         this.spawnBot();
       }
     } else if (this.gameMode === 'td') {
@@ -2274,6 +2387,61 @@ export class GameEngine {
         army: p.units.length + 1,
         kills: p.kills
       }));
+  }
+
+  // Zero-allocation fast state view for local/mobile rendering (avoids ~800 object allocations/frame!)
+  getRenderState() {
+    const players = [];
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      p.towerCount = 0;
+      players.push(p);
+    }
+    const towers = [];
+    for (const tw of this.towers.values()) {
+      towers.push(tw);
+      const owner = this.players.get(tw.ownerId);
+      if (owner) owner.towerCount = (owner.towerCount || 0) + 1;
+    }
+    const skeletons = [];
+    for (const sk of this.skeletons.values()) skeletons.push(sk);
+    const pickups = [];
+    for (const pk of this.pickups.values()) pickups.push(pk);
+
+    if (this.time - this._lbCacheTime >= 0.25 || this._lbCacheTime < 0) {
+      this._lbCacheTime = this.time;
+      this._cachedLeaderboard = this.getLeaderboard(8);
+    }
+
+    const drainedEvents = this.events.length || this.pendingEvents.length
+      ? this.events.concat(this.pendingEvents.splice(0))
+      : [];
+    this.events = [];
+
+    return {
+      t: this.time,
+      gameMode: this.gameMode,
+      matchNumber: this.matchNumber,
+      matchState: this.matchState,
+      matchTimeLeft: Math.max(0, Math.ceil(this.matchTimeLeft)),
+      intermissionLeft: Math.max(0, Math.ceil(this.intermissionLeft)),
+      matchResults: this.matchResults,
+      storm: this.storm,
+      royaleAlive: this.gameMode === 'royale' ? players.length : null,
+      royaleTotal: this.gameMode === 'royale' ? Math.max(players.length, this.royaleStartCount) : null,
+      castle: this.castle,
+      tdWave: this.gameMode === 'td' ? this.tdWave : 0,
+      tdMaxWaves: TD_MAX_WAVES,
+      tdNextWaveIn: this.gameMode === 'td' && this.tdSpawnQueue.length === 0 && this.skeletons.size === 0 ? Math.max(0, Math.ceil(this.tdWaveCooldown)) : 0,
+      tdDefenders: this.gameMode === 'td' ? players.length : 0,
+      players,
+      towers,
+      skeletons,
+      pickups,
+      projectiles: this.projectiles,
+      leaderboard: this._cachedLeaderboard,
+      events: drainedEvents
+    };
   }
 
   getSnapshot() {

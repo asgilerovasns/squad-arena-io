@@ -8,9 +8,16 @@ function getPalette(colorId) {
 export class GameRenderer {
   constructor(canvas, minimapCanvas) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
     this.minimapCanvas = minimapCanvas;
     this.mctx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+
+    this.isMobile = (typeof window !== 'undefined') && (
+      window.innerWidth <= 860 ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+    );
+    this.maxParticles = this.isMobile ? 85 : 220;
+    this.maxFloaters = this.isMobile ? 22 : 48;
 
     this.camera = { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2, zoom: 1.0, shake: 0 };
     this.particles = [];
@@ -19,6 +26,12 @@ export class GameRenderer {
     this.splashes = [];
     this.dashTrails = [];
     this.time = 0;
+    this._viewHalfW = 700;
+    this._viewHalfH = 700;
+    this._minimapAccum = 1;
+    this._minimapBg = null;
+    this._minimapCrateRef = null;
+    this._vigGrad = null;
     this._crateRef = null;
     this._crateLen = -1;
     this._crateGridSet = new Set();
@@ -98,9 +111,13 @@ export class GameRenderer {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = window.innerWidth;
     const h = window.innerHeight;
+    this.isMobile = w <= 860 || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    this.maxParticles = this.isMobile ? 85 : 220;
+    this.maxFloaters = this.isMobile ? 22 : 48;
+    const maxDpr = this.isMobile ? 1.15 : 1.75;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
     this.canvas.style.width = `${w}px`;
@@ -108,53 +125,78 @@ export class GameRenderer {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.width = w;
     this.height = h;
+    if (!this.isMobile) {
+      const vig = this.ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.36, w / 2, h / 2, Math.max(w, h) * 0.72);
+      vig.addColorStop(0, 'rgba(20, 10, 4, 0)');
+      vig.addColorStop(1, 'rgba(24, 12, 4, 0.24)');
+      this._vigGrad = vig;
+    } else {
+      this._vigGrad = null;
+    }
+  }
+
+  _isNearCamera(x, y) {
+    return Math.abs(x - this.camera.x) <= this._viewHalfW && Math.abs(y - this.camera.y) <= this._viewHalfH;
   }
 
   ingestEvents(events, myPlayerId) {
     if (!events || !events.length) return;
     for (const ev of events) {
       if (ev.type === 'slash') {
-        this.slashes.push({
-          x: ev.x,
-          y: ev.y,
-          angle: ev.angle,
-          radius: ev.radius || 46,
-          color: ev.color || '#ffffff',
-          life: 0.18,
-          maxLife: 0.18
-        });
+        if (!this._isNearCamera(ev.x, ev.y)) continue;
+        if (this.slashes.length < 36) {
+          this.slashes.push({
+            x: ev.x,
+            y: ev.y,
+            angle: ev.angle,
+            radius: ev.radius || 46,
+            color: ev.color || '#ffffff',
+            life: 0.18,
+            maxLife: 0.18
+          });
+        }
       } else if (ev.type === 'hit') {
-        this.floaters.push({
-          x: ev.x + (Math.random() - 0.5) * 18,
-          y: ev.y - 24,
-          text: `-${ev.damage}`,
-          color: ev.color || '#ffffff',
-          vy: -42,
-          life: 0.65,
-          maxLife: 0.65,
-          scale: 1
-        });
-        this._spawnBurst(ev.x, ev.y, ev.color || '#ffffff', 4, 85);
+        if (!this._isNearCamera(ev.x, ev.y)) continue;
+        if (this.floaters.length < this.maxFloaters) {
+          this.floaters.push({
+            x: ev.x + (Math.random() - 0.5) * 18,
+            y: ev.y - 24,
+            text: `-${ev.damage}`,
+            color: ev.color || '#ffffff',
+            vy: -42,
+            life: 0.62,
+            maxLife: 0.62,
+            scale: 1
+          });
+        }
+        this._spawnBurst(ev.x, ev.y, ev.color || '#ffffff', this.isMobile ? 2 : 4, 85);
       } else if (ev.type === 'death') {
-        const col = ev.kind === 'skeleton' ? '#f8fafc' : getPalette(ev.colorId).main;
-        const count = ev.kind === 'hero' || ev.kind === 'tower' ? 24 : ev.isBoss ? 18 : 10;
-        this._spawnBurst(ev.x, ev.y, col, count, ev.kind === 'hero' ? 190 : 125);
         if (ev.kind === 'hero' && (ev.playerId === myPlayerId || ev.killerId === myPlayerId)) {
           this.camera.shake = Math.max(this.camera.shake, 10);
         }
+        if (!this._isNearCamera(ev.x, ev.y)) continue;
+        const col = ev.kind === 'skeleton' ? '#f8fafc' : getPalette(ev.colorId).main;
+        const count = this.isMobile
+          ? (ev.kind === 'hero' || ev.kind === 'tower' ? 12 : ev.isBoss ? 10 : 5)
+          : (ev.kind === 'hero' || ev.kind === 'tower' ? 22 : ev.isBoss ? 16 : 9);
+        this._spawnBurst(ev.x, ev.y, col, count, ev.kind === 'hero' ? 190 : 125);
       } else if (ev.type === 'crateHit') {
-        this._spawnBurst(ev.x, ev.y, ev.kind === 'magic' ? '#a855f7' : ev.kind === 'cannon' ? '#fb923c' : '#c08241', 6, 95);
+        if (!this._isNearCamera(ev.x, ev.y)) continue;
+        this._spawnBurst(ev.x, ev.y, ev.kind === 'magic' ? '#a855f7' : ev.kind === 'cannon' ? '#fb923c' : '#c08241', this.isMobile ? 3 : 5, 95);
       } else if (ev.type === 'splash') {
+        if (!this._isNearCamera(ev.x, ev.y)) continue;
         const pal = getPalette(ev.colorId);
-        this.splashes.push({
-          x: ev.x,
-          y: ev.y,
-          maxR: ev.radius,
-          color: pal.light,
-          life: 0.28,
-          maxLife: 0.28
-        });
-        this._spawnBurst(ev.x, ev.y, pal.light, 12, 130);
+        if (this.splashes.length < 24) {
+          this.splashes.push({
+            x: ev.x,
+            y: ev.y,
+            maxR: ev.radius,
+            color: pal.light,
+            life: 0.26,
+            maxLife: 0.26
+          });
+        }
+        this._spawnBurst(ev.x, ev.y, pal.light, this.isMobile ? 6 : 10, 130);
       } else if (ev.type === 'pickup' && ev.playerId === myPlayerId) {
         const label = ev.kind === 'gold' ? `+${ev.value}g` :
           ev.kind === 'gp' ? `+${ev.value} GP` :
@@ -170,12 +212,14 @@ export class GameRenderer {
           text: label,
           color: col,
           vy: -52,
-          life: 0.85,
-          maxLife: 0.85,
+          life: 0.82,
+          maxLife: 0.82,
           scale: 1.15
         });
       } else if (ev.type === 'upgrade') {
-        this._spawnBurst(ev.x, ev.y, '#fde047', 18, 145);
+        if (this._isNearCamera(ev.x, ev.y)) {
+          this._spawnBurst(ev.x, ev.y, '#fde047', this.isMobile ? 10 : 16, 145);
+        }
         if (ev.playerId === myPlayerId) {
           this.floaters.push({
             x: ev.x,
@@ -183,24 +227,30 @@ export class GameRenderer {
             text: `SEVİYE ${ev.level}!`,
             color: '#fde047',
             vy: -58,
-            life: 1.05,
-            maxLife: 1.05,
+            life: 1.0,
+            maxLife: 1.0,
             scale: 1.35
           });
         }
       } else if (ev.type === 'towerBuilt') {
-        this._spawnBurst(ev.x, ev.y, '#fbbf24', 14, 110);
+        if (this._isNearCamera(ev.x, ev.y)) {
+          this._spawnBurst(ev.x, ev.y, '#fbbf24', this.isMobile ? 8 : 14, 110);
+        }
       } else if (ev.type === 'recruit') {
-        this._spawnBurst(ev.x, ev.y, '#60a5fa', 10, 95);
+        if (this._isNearCamera(ev.x, ev.y)) {
+          this._spawnBurst(ev.x, ev.y, '#60a5fa', this.isMobile ? 5 : 9, 95);
+        }
       } else if (ev.type === 'dash') {
-        this._spawnBurst(ev.x, ev.y, '#fef3c7', 12, 120);
-        this.dashTrails.push({
-          x: ev.x,
-          y: ev.y,
-          color: getPalette(ev.colorId).light,
-          life: 0.34,
-          maxLife: 0.34
-        });
+        if (this._isNearCamera(ev.x, ev.y)) {
+          this._spawnBurst(ev.x, ev.y, '#fef3c7', this.isMobile ? 6 : 11, 120);
+          this.dashTrails.push({
+            x: ev.x,
+            y: ev.y,
+            color: getPalette(ev.colorId).light,
+            life: 0.34,
+            maxLife: 0.34
+          });
+        }
         if (ev.playerId === myPlayerId) {
           this.camera.shake = Math.max(this.camera.shake, 3.5);
         }
@@ -210,7 +260,7 @@ export class GameRenderer {
 
   _spawnBurst(x, y, color, count, speed) {
     for (let i = 0; i < count; i++) {
-      if (this.particles.length > 280) break;
+      if (this.particles.length >= this.maxParticles) break;
       const a = Math.random() * Math.PI * 2;
       const spd = speed * (0.35 + Math.random() * 0.75);
       this.particles.push({
@@ -218,10 +268,10 @@ export class GameRenderer {
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
-        size: 3 + Math.random() * 4.5,
+        size: 3 + Math.random() * 4,
         color,
-        life: 0.28 + Math.random() * 0.28,
-        maxLife: 0.55
+        life: 0.25 + Math.random() * 0.24,
+        maxLife: 0.49
       });
     }
   }
@@ -305,8 +355,10 @@ export class GameRenderer {
     ctx.scale(zoom, zoom);
     ctx.translate(-this.camera.x, -this.camera.y);
 
-    const viewHalfW = (w / 2) / zoom + 180;
-    const viewHalfH = (h / 2) / zoom + 180;
+    const viewHalfW = (w / 2) / zoom + 160;
+    const viewHalfH = (h / 2) / zoom + 160;
+    this._viewHalfW = viewHalfW;
+    this._viewHalfH = viewHalfH;
     const minX = this.camera.x - viewHalfW;
     const maxX = this.camera.x + viewHalfW;
     const minY = this.camera.y - viewHalfH;
@@ -496,27 +548,28 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // Subtle warm edge vignette to focus attention on the arena center
-    const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.36, w / 2, h / 2, Math.max(w, h) * 0.72);
-    vig.addColorStop(0, 'rgba(20, 10, 4, 0)');
-    vig.addColorStop(1, 'rgba(24, 12, 4, 0.24)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, w, h);
+    // Cached subtle edge vignette on desktop (skipped on mobile for max GPU FPS!)
+    if (this._vigGrad) {
+      ctx.fillStyle = this._vigGrad;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     // Storm Warning Vignette when local player is outside safe zone!
     if (state.storm && focusPlayer && focusPlayer.id === myPlayerId) {
       const d = Math.hypot(focusPlayer.x - state.storm.centerX, focusPlayer.y - state.storm.centerY);
       if (d > state.storm.radius) {
-        const grad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.65);
-        grad.addColorStop(0, 'rgba(220, 38, 38, 0)');
-        grad.addColorStop(1, 'rgba(220, 38, 38, 0.42)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = 'rgba(220, 38, 38, 0.48)';
+        ctx.lineWidth = 28;
+        ctx.strokeRect(0, 0, w, h);
       }
     }
 
     if (this.mctx) {
-      this._renderMinimap(state, crates, myPlayerId, leaderId);
+      this._minimapAccum += dt;
+      if (this._minimapAccum >= 0.12) {
+        this._minimapAccum = 0;
+        this._renderMinimap(state, crates, myPlayerId, leaderId);
+      }
     }
   }
 
@@ -632,11 +685,16 @@ export class GameRenderer {
     ctx.fillStyle = 'rgba(220, 38, 38, 0.24)';
     ctx.fill('evenodd');
 
-    // Pulsing glowing storm edge
+    // Pulsing glowing storm edge (fast double-stroke instead of expensive shadowBlur!)
+    const baseW = 8 + Math.sin(this.time * 5) * 2;
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.32)';
+    ctx.lineWidth = baseW + 12;
+    ctx.beginPath();
+    ctx.arc(storm.centerX, storm.centerY, storm.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
     ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 8 + Math.sin(this.time * 5) * 2;
-    ctx.shadowColor = '#f87171';
-    ctx.shadowBlur = 16;
+    ctx.lineWidth = baseW;
     ctx.beginPath();
     ctx.arc(storm.centerX, storm.centerY, storm.radius, 0, Math.PI * 2);
     ctx.stroke();
@@ -705,8 +763,10 @@ export class GameRenderer {
     const bob = Math.sin(this.time * 4) * 5;
     ctx.save();
     ctx.translate(x, y - 16 + bob);
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 22;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#38bdf8';
     ctx.strokeStyle = '#e0f2fe';
     ctx.lineWidth = 2.5;
@@ -918,13 +978,9 @@ export class GameRenderer {
     const t = this.time;
 
     if (auraId === 'fire_ring') {
-      const grad = ctx.createRadialGradient(0, 0, 14, 0, 0, 34);
-      grad.addColorStop(0, 'rgba(251, 146, 60, 0)');
-      grad.addColorStop(0.65, 'rgba(249, 115, 22, 0.24)');
-      grad.addColorStop(1, 'rgba(234, 88, 12, 0)');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.16)';
       ctx.beginPath();
-      ctx.ellipse(0, 0, 36, 25, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 34, 24, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
@@ -1253,10 +1309,13 @@ export class GameRenderer {
 
     if (p.godMode) {
       ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + 6, 33, 23, 0, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 3.5;
-      ctx.shadowColor = '#fbbf24';
-      ctx.shadowBlur = 12;
+      ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.ellipse(p.x, p.y + 6, 33, 23, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -1303,14 +1362,19 @@ export class GameRenderer {
       ? { blade: '#d8b4fe', edge: '#581c87', glow: '#a855f7', bow: '#7e22ce', arrow: '#f0abfc', orb: '#c084fc' }
       : null;
 
-    // Hero Class Weapon
+    // Hero Class Weapon (fast halo glow instead of GPU-stalling shadowBlur!)
     ctx.save();
-    if (wepTheme) {
-      ctx.shadowColor = wepTheme.glow;
-      ctx.shadowBlur = 12;
-    }
     if (heroClass === 'ranger') {
       ctx.rotate(p.facing);
+      if (wepTheme) {
+        ctx.strokeStyle = wepTheme.glow;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 9;
+        ctx.beginPath();
+        ctx.arc(10, 0, 15, -1.2, 1.2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       ctx.strokeStyle = wepTheme ? wepTheme.bow : isUpgraded ? '#fbbf24' : '#78350f';
       ctx.lineWidth = 4.2;
       ctx.beginPath();
@@ -1331,9 +1395,13 @@ export class GameRenderer {
       ctx.lineTo(30, 10);
       ctx.stroke();
       const orbCol = wepTheme ? wepTheme.orb : isUpgraded ? '#fde047' : pal.light;
+      ctx.fillStyle = wepTheme ? wepTheme.glow : orbCol;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.arc(32, 10, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.fillStyle = orbCol;
-      ctx.shadowColor = wepTheme ? wepTheme.glow : orbCol;
-      ctx.shadowBlur = 16;
       ctx.beginPath();
       ctx.arc(32, 10, 6.8, 0, Math.PI * 2);
       ctx.fill();
@@ -1344,6 +1412,14 @@ export class GameRenderer {
       ctx.fillRect(10, -2.5, 8, 5);
       ctx.fillStyle = wepTheme ? wepTheme.glow : '#fbbf24';
       ctx.fillRect(16, -8, 4.5, 16);
+      if (wepTheme) {
+        ctx.fillStyle = wepTheme.glow;
+        ctx.globalAlpha = 0.26;
+        ctx.beginPath();
+        ctx.ellipse(36, 0, 19, 8.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       ctx.fillStyle = wepTheme ? wepTheme.blade : isUpgraded ? '#fef08a' : '#f8fafc';
       ctx.strokeStyle = wepTheme ? wepTheme.edge : isUpgraded ? '#b45309' : '#334155';
       ctx.lineWidth = 1.9;
@@ -1606,9 +1682,13 @@ export class GameRenderer {
       ctx.moveTo(4, 9);
       ctx.lineTo(22, 9);
       ctx.stroke();
-      ctx.fillStyle = isElite ? '#fde047' : pal.light;
-      ctx.shadowColor = isElite ? '#fbbf24' : pal.light;
-      ctx.shadowBlur = isElite ? 14 : 10;
+      const orbCol = isElite ? '#fde047' : pal.light;
+      ctx.fillStyle = orbCol;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.arc(23, 9, isElite ? 9.5 : 7.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(23, 9, isElite ? 5.8 : 4.5, 0, Math.PI * 2);
       ctx.fill();
@@ -1848,8 +1928,10 @@ export class GameRenderer {
     ctx.rotate(pr.angle);
 
     if (pr.kind === 'cannon') {
-      ctx.shadowColor = '#f97316';
-      ctx.shadowBlur = 14;
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.30)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#1e293b';
       ctx.beginPath();
       ctx.arc(0, 0, 8, 0, Math.PI * 2);
@@ -1860,11 +1942,15 @@ export class GameRenderer {
       ctx.fill();
     } else if (pr.kind === 'magic') {
       const pal = getPalette(pr.colorId);
-      ctx.shadowColor = pr.upgraded ? '#fbbf24' : pal.light;
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = pr.upgraded ? '#fde047' : pal.light;
+      const col = pr.upgraded ? '#fde047' : pal.light;
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.28;
       ctx.beginPath();
-      ctx.arc(0, 0, pr.upgraded ? 7.8 : 6.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, pr.upgraded ? 12.5 : 10.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, pr.upgraded ? 7.6 : 6.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
@@ -1961,16 +2047,24 @@ export class GameRenderer {
     const size = this.minimapCanvas.width;
     const scale = size / WORLD_SIZE;
 
-    m.clearRect(0, 0, size, size);
-    m.fillStyle = 'rgba(42, 26, 14, 0.86)';
-    m.fillRect(0, 0, size, size);
-
-    // Crates
-    m.fillStyle = 'rgba(186, 122, 58, 0.72)';
-    for (let i = 0; i < crates.length; i++) {
-      const c = crates[i];
-      m.fillRect(c.x * scale, c.y * scale, Math.max(2, c.w * scale), Math.max(2, c.h * scale));
+    // Cache static minimap background + crates on an offscreen canvas!
+    if (!this._minimapBg || this._minimapCrateRef !== crates || this._minimapBg.width !== size) {
+      const off = document.createElement('canvas');
+      off.width = size;
+      off.height = size;
+      const oc = off.getContext('2d');
+      oc.fillStyle = 'rgba(42, 26, 14, 0.9)';
+      oc.fillRect(0, 0, size, size);
+      oc.fillStyle = 'rgba(186, 122, 58, 0.72)';
+      for (let i = 0; i < crates.length; i++) {
+        const c = crates[i];
+        oc.fillRect(c.x * scale, c.y * scale, Math.max(2, c.w * scale), Math.max(2, c.h * scale));
+      }
+      this._minimapBg = off;
+      this._minimapCrateRef = crates;
     }
+
+    m.drawImage(this._minimapBg, 0, 0);
 
     // Storm ring on minimap
     if (state.storm) {

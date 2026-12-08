@@ -800,6 +800,9 @@ mobileToggleBtn.addEventListener('click', () => {
 
 lbHeaderToggle.addEventListener('click', () => {
   leaderboardPanel.classList.toggle('collapsed');
+  if (!leaderboardPanel.classList.contains('collapsed') && latestState) {
+    updateHUD(latestState);
+  }
 });
 
 function syncMuteUI(muted) {
@@ -1130,7 +1133,7 @@ function initNetworkOrLocal() {
     settled = true;
     mode = 'local';
     if (!localEngine) {
-      localEngine = new GameEngine(selectedGameMode);
+      localEngine = new GameEngine(selectedGameMode, { mobilePerf: renderer.isMobile });
       crates = localEngine.crates;
     }
     connStatus.textContent = '⚡ Hızlı Arena Modu (Botlar & Tüm Modlar Aktif)';
@@ -1235,7 +1238,7 @@ function startGame() {
     }));
   } else {
     if (!localEngine) {
-      localEngine = new GameEngine(selectedGameMode);
+      localEngine = new GameEngine(selectedGameMode, { mobilePerf: renderer.isMobile });
       crates = localEngine.crates;
     } else if (localEngine.gameMode !== selectedGameMode) {
       localEngine.setGameMode(selectedGameMode);
@@ -1425,8 +1428,9 @@ function updateHUD(state) {
     const waveTxt = state.tdNextWaveIn > 0
       ? `⏳ Dalga ${state.tdWave + 1} (${state.tdNextWaveIn}sn)`
       : `🌊 Dalga ${state.tdWave}/${state.tdMaxWaves}`;
-    modeStatusText.textContent = `🏰 Kale ${state.castle.hp}/${state.castle.maxHp} • ${waveTxt} • 👥 ${state.tdDefenders}/${TD_MAX_TEAM}`;
-    const pct = Math.max(0, Math.min(100, Math.round((state.castle.hp / Math.max(1, state.castle.maxHp)) * 100)));
+    const castleHp = Math.round(state.castle.hp);
+    modeStatusText.textContent = `🏰 Kale ${castleHp}/${state.castle.maxHp} • ${waveTxt} • 👥 ${state.tdDefenders}/${TD_MAX_TEAM}`;
+    const pct = Math.max(0, Math.min(100, Math.round((castleHp / Math.max(1, state.castle.maxHp)) * 100)));
     castleHpFill.style.width = `${pct}%`;
     castleHpFill.classList.toggle('warn', pct <= 50 && pct > 25);
     castleHpFill.classList.toggle('crit', pct <= 25);
@@ -1487,8 +1491,8 @@ function updateHUD(state) {
     matchOverOverlay.classList.add('hidden');
   }
 
-  // Leaderboard
-  if (state.leaderboard) {
+  // Leaderboard (skip DOM rebuild when collapsed on mobile!)
+  if (state.leaderboard && !leaderboardPanel.classList.contains('collapsed')) {
     leaderboardList.innerHTML = '';
     state.leaderboard.forEach((row, idx) => {
       const li = document.createElement('li');
@@ -1514,15 +1518,17 @@ function updateHUD(state) {
 
   const armySize = (me.units ? me.units.length : 0) + 1;
   const maxTowers = state.gameMode === 'td' ? 4 : 3;
-  hudGold.textContent = me.gold;
-  hudGP.textContent = me.gp;
+  const myGold = Math.round(me.gold);
+  const myGP = Math.round(me.gp);
+  hudGold.textContent = myGold;
+  hudGP.textContent = myGP;
   hudArmy.textContent = `${armySize} / ${MAX_ARMY_SIZE + 1}`;
   hudKills.textContent = me.kills;
 
   const canAddUnit = me.units.length < MAX_ARMY_SIZE;
-  const affArcher = canAddUnit && me.gold >= UNIT_TYPES.archer.cost;
-  const affKnight = canAddUnit && me.gold >= UNIT_TYPES.knight.cost;
-  const affMage = canAddUnit && me.gold >= UNIT_TYPES.mage.cost;
+  const affArcher = canAddUnit && myGold >= UNIT_TYPES.archer.cost;
+  const affKnight = canAddUnit && myGold >= UNIT_TYPES.knight.cost;
+  const affMage = canAddUnit && myGold >= UNIT_TYPES.mage.cost;
   updateActionBtn(btnArcher, affArcher);
   updateActionBtn(btnKnight, affKnight);
   updateActionBtn(btnMage, affMage);
@@ -1531,8 +1537,8 @@ function updateHUD(state) {
   updateActionBtn(mobMageBtn, affMage);
 
   const canBuildTower = (me.towerCount || 0) < maxTowers;
-  const affArrowT = canBuildTower && me.gold >= TOWER_TYPES.arrow.cost;
-  const affCannonT = canBuildTower && me.gold >= TOWER_TYPES.cannon.cost;
+  const affArrowT = canBuildTower && myGold >= TOWER_TYPES.arrow.cost;
+  const affCannonT = canBuildTower && myGold >= TOWER_TYPES.cannon.cost;
   updateActionBtn(btnArrowTower, affArrowT);
   updateActionBtn(btnCannonTower, affCannonT);
   updateActionBtn(mobArrowTowerBtn, affArrowT);
@@ -1551,7 +1557,7 @@ function updateHUD(state) {
   for (const def of Object.values(UPGRADE_DEFS)) {
     const lv = (me.upgrades && me.upgrades[def.id]) || 1;
     const cost = getUpgradeCost(def.id, lv);
-    const canBuy = !!cost && me.gold >= cost.gold && me.gp >= cost.gp;
+    const canBuy = !!cost && myGold >= cost.gold && myGP >= cost.gp;
     if (canBuy) anyAffordableUpgrade = true;
 
     if (upgradePanelOpen) {
@@ -1576,8 +1582,8 @@ function updateHUD(state) {
   mobUpgradeDot.classList.toggle('hidden', !anyAffordableUpgrade);
 
   if (upgradePanelOpen) {
-    upgGoldText.textContent = me.gold;
-    upgGPText.textContent = me.gp;
+    upgGoldText.textContent = myGold;
+    upgGPText.textContent = myGP;
     upgTowerCount.textContent = `${me.towerCount || 0}/${maxTowers}`;
   }
 
@@ -1616,10 +1622,14 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-// Main 60 FPS Loop
+// Main 60 FPS Render Loop + Fixed 30 Hz Local Simulation (silky smooth on 60Hz & 120Hz phones!)
+const FIXED_SIM_DT = 1 / 30;
 let lastTime = performance.now();
 let netSendAccum = 0;
 let hudAccum = 0;
+let simAccum = 0;
+let menuBgAccum = 0;
+let previewAccum = 0;
 
 function frame(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -1641,48 +1651,78 @@ function frame(now) {
     }
   }
 
+  const inMobileMenu = !isPlaying && renderer.isMobile;
   if (mode === 'local' && localEngine && !(isPlaying && isPaused)) {
-    localEngine.step(dt);
-    latestState = localEngine.getSnapshot();
-    handleEvents(latestState.events);
+    simAccum += dt;
+    const stepDt = inMobileMenu ? 1 / 15 : FIXED_SIM_DT;
+    let steps = 0;
+    while (simAccum >= stepDt && steps < 2) {
+      localEngine.step(stepDt);
+      simAccum -= stepDt;
+      steps++;
+    }
+    if (simAccum > stepDt * 2) simAccum = 0;
 
-    if (isPlaying && myPlayerId) {
-      const p = localEngine.players.get(myPlayerId);
-      if (p && !p.alive) {
-        showDeathScreen({
-          score: p.score,
-          kills: p.kills,
-          skeletonKills: p.skeletonKills,
-          bossKills: p.bossKills || 0,
-          towersBuilt: p.towersBuilt || 0,
-          highestUpgradeLv: p.highestUpgradeLv || 1,
-          maxArmy: p.maxArmy,
-          totalGold: Math.round(p.totalGold),
-          survivedSec: Math.round(localEngine.time - p.spawnTime)
-        });
-        localEngine.removePlayer(p.id);
+    if (steps > 0 || !latestState) {
+      latestState = localEngine.getRenderState();
+      handleEvents(latestState.events);
+
+      if (isPlaying && myPlayerId) {
+        const p = localEngine.players.get(myPlayerId);
+        if (p && !p.alive) {
+          showDeathScreen({
+            score: p.score,
+            kills: p.kills,
+            skeletonKills: p.skeletonKills,
+            bossKills: p.bossKills || 0,
+            towersBuilt: p.towersBuilt || 0,
+            highestUpgradeLv: p.highestUpgradeLv || 1,
+            maxArmy: p.maxArmy,
+            totalGold: Math.round(p.totalGold),
+            survivedSec: Math.round(localEngine.time - p.spawnTime)
+          });
+          localEngine.removePlayer(p.id);
+        }
       }
     }
   }
 
-  renderer.render(latestState, crates, myPlayerId, isPlaying && isPaused ? 0 : dt);
+  if (inMobileMenu) {
+    menuBgAccum += dt;
+    if (menuBgAccum >= 0.08) {
+      renderer.render(latestState, crates, myPlayerId, menuBgAccum);
+      menuBgAccum = 0;
+    } else {
+      renderer.time += dt;
+    }
+  } else {
+    renderer.render(latestState, crates, myPlayerId, isPlaying && isPaused ? 0 : dt);
+  }
 
+  previewAccum += dt;
   if (!shopOverlay.classList.contains('hidden')) {
-    renderer.renderHeroPreview(heroPreviewCanvas, {
-      heroClass: selectedHeroClass,
-      colorId: selectedColor,
-      cosmetics: previewCosmetics
-    });
+    if (previewAccum >= 0.033) {
+      previewAccum = 0;
+      renderer.renderHeroPreview(heroPreviewCanvas, {
+        heroClass: selectedHeroClass,
+        colorId: selectedColor,
+        cosmetics: previewCosmetics
+      });
+    }
   } else if (!lobbyOverlay.classList.contains('hidden') && accountMgr.isLoggedIn()) {
-    renderer.renderHeroPreview(lobbyHeroMini, {
-      heroClass: selectedHeroClass,
-      colorId: selectedColor,
-      cosmetics: accountMgr.getEquippedCosmetics()
-    });
+    if (previewAccum >= 0.08) {
+      previewAccum = 0;
+      renderer.renderHeroPreview(lobbyHeroMini, {
+        heroClass: selectedHeroClass,
+        colorId: selectedColor,
+        cosmetics: accountMgr.getEquippedCosmetics()
+      });
+    }
   }
 
   hudAccum += dt;
-  if (hudAccum >= 0.12) {
+  const hudInterval = renderer.isMobile ? 0.16 : 0.12;
+  if (hudAccum >= hudInterval) {
     hudAccum = 0;
     updateHUD(latestState);
   }
